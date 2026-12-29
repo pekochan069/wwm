@@ -20,6 +20,29 @@ right = 0
 bottom = 0
 left = 0
 
+[bar]
+enabled = true
+position = "top"
+height = 30
+font_family = "Segoe UI"
+font_size = 13
+bg_color = "#1A1B26"
+fg_color = "#C0CAF5"
+accent_color = "#7AA2F7"
+muted_color = "#565F89"
+border_color = "#292E42"
+urgent_color = "#F7768E"
+show_workspaces = true
+show_layout = true
+show_mode = true
+show_paused = true
+show_title = true
+show_cpu = true
+show_memory = true
+show_battery = true
+show_clock = true
+show_date = true
+
 [border]
 enabled = true
 width = 2

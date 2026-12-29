@@ -675,3 +675,124 @@ test "wide interpolation spans opposite coordinates" {
     assert left.lerp_permille(right, 500) == Rect.new(0, 0, 400, 300)
     assert left.lerp_permille(right, 1000) == right
 }
+
+test "bar contract ignores its own windows" {
+    let info = WindowInfo.default_normal(7, "status", "wwmbar.exe", 1)
+    info.class_name = "WwmStatusBar"
+    assert !classify_window(info, []).manage
+}
+
+test "bar contract state exposes appearance and widgets" {
+    let s = WmState.new(WmConfig.default_config())
+    let json = s.json("state")
+    assert json.contains("\"bar_active\":false")
+    assert json.contains("\"bar\":{")
+    assert json.contains("\"enabled\":true")
+    assert json.contains("\"position\":\"top\"")
+    assert json.contains("\"height\":30")
+    assert json.contains("\"font_family\":\"Segoe UI\"")
+    assert json.contains("\"font_size\":13")
+    assert json.contains("\"bg_color\":1710886")
+    assert json.contains("\"fg_color\":12634869")
+    assert json.contains("\"accent_color\":8037111")
+    assert json.contains("\"muted_color\":5660553")
+    assert json.contains("\"border_color\":2698818")
+    assert json.contains("\"urgent_color\":16217742")
+    assert json.contains("\"show_workspaces\":true")
+    assert json.contains("\"show_layout\":true")
+    assert json.contains("\"show_mode\":true")
+    assert json.contains("\"show_paused\":true")
+    assert json.contains("\"show_title\":true")
+    assert json.contains("\"show_cpu\":true")
+    assert json.contains("\"show_memory\":true")
+    assert json.contains("\"show_battery\":true")
+    assert json.contains("\"show_clock\":true")
+    assert json.contains("\"show_date\":true")
+    assert !s.json("windows").contains("\"bar\"")
+}
+
+test "bar contract reserves scaled space and restores manual padding" {
+    let c = WmConfig.default_config()
+    c.bar_padding.top = 10
+    let s = WmState.new(c.clone())
+    let mon = monitor(1, 0, 144)
+    let _ = s.on_monitors_changed([mon.clone()])
+    let base = s.on_window_shown(WindowInfo.default_normal(7, "doc", "app", 1)).placements[0].visible_rect
+    assert base == Rect.new(12, 27, 1576, 861)
+    let before = s.revision
+    assert s.set_bar_active(true).placements[0].visible_rect == Rect.new(12, 72, 1576, 816)
+    assert s.set_bar_active(true).placements.is_empty()
+    assert s.revision == before + 1
+    c.bar.position = .Bottom
+    c.bar.height = 40
+    assert s.reload(move c).placements[0].visible_rect == Rect.new(12, 27, 1576, 801)
+    assert s.dispatch_action(.ToggleFullscreen).placements[0].visible_rect == mon.bounds
+    let _ = s.dispatch_action(.ToggleFullscreen)
+    assert s.set_bar_active(false).placements[0].visible_rect == base
+}
+
+test "bar contract title changes emit once for managed windows" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let _ = s.on_window_shown(WindowInfo.default_normal(7, "old", "app", 1))
+    let _ = s.drain_events()
+    let before = s.revision
+    s.on_window_title_changed(7, "새 문서")
+    s.on_window_title_changed(7, "새 문서")
+    s.on_window_title_changed(8, "unknown")
+    assert s.windows[0].info.title == "새 문서"
+    assert s.revision == before + 1
+    let events = s.drain_events()
+    assert events.len() == 1
+    assert events[0].json() == "{\"event\":\"WindowTitleChanged\",\"window_id\":7,\"title\":\"새 문서\"}"
+}
+
+test "bar contract revisions track mutations and ignore repeat notifications" {
+    let s = WmState.new(WmConfig.default_config())
+    assert s.revision == 1
+    let monitors: Vec<MonitorInfo> = [monitor(1, 0, 96)]
+    let _ = s.on_monitors_changed(monitors)
+    assert s.revision > 1
+    let rev = s.revision
+    let _ = s.on_monitors_changed(monitors)
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    let _ = s.reload(WmConfig.default_config())
+    assert s.revision == rev
+    let a = WindowInfo.default_normal(7, "doc", "app", 1)
+    let _ = s.on_window_shown(a)
+    assert s.revision > rev
+    rev = s.revision
+    let _ = s.on_window_focused(7)
+    let _ = s.reconcile([a.clone()])
+    assert s.revision == rev
+    let actions: Vec<Action> = [.CycleLayout, .ToggleFullscreen, .ToggleFloating, .EnterMode("resize"),
+        .ExitMode, .ToggleAnimation, .TogglePause, .TogglePause, .FocusWorkspace("2"), .FocusWorkspace("1")]
+    for action in actions {
+        let _ = s.dispatch_action(action)
+        assert s.revision > rev
+        rev = s.revision
+    }
+    let _ = s.on_window_minimized(7)
+    assert s.revision > rev
+    rev = s.revision
+    let _ = s.on_window_minimized(7)
+    assert s.revision == rev
+    let _ = s.on_window_restored(a)
+    assert s.revision > rev
+    rev = s.revision
+    a.rect.x = 120
+    let _ = s.on_window_moved_sized(a)
+    assert s.revision > rev
+    rev = s.revision
+    a.title = "changed"
+    let _ = s.reconcile([a.clone()])
+    assert s.revision > rev
+    rev = s.revision
+    let _ = s.on_window_destroyed(7)
+    assert s.revision > rev
+    rev = s.revision
+    let config = WmConfig.default_config()
+    config.bar.enabled = false
+    let _ = s.reload(move config)
+    assert s.revision > rev
+}

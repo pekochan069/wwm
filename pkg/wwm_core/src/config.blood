@@ -79,10 +79,81 @@ pub fn WindowRule.empty(name: str) -> WindowRule {
     }
 }
 
+@derive(Copy, Eq, Show)
+pub enum BarPosition { Top, Bottom }
+
+pub fn BarPosition.parse(value: str) -> Option<BarPosition> {
+    match value {
+        "top" => .Some(.Top)
+        "bottom" => .Some(.Bottom)
+        _ => .None
+    }
+}
+
+pub fn BarPosition.name(position: BarPosition) -> str {
+    match position {
+        .Top => "top"
+        .Bottom => "bottom"
+    }
+}
+
+@derive(Eq, Show)
+pub struct BarConfig {
+    pub enabled: bool
+    pub position: BarPosition
+    pub height: i32
+    pub font_family: str
+    pub font_size: i32
+    pub bg_color: u32
+    pub fg_color: u32
+    pub accent_color: u32
+    pub muted_color: u32
+    pub border_color: u32
+    pub urgent_color: u32
+    pub show_workspaces: bool
+    pub show_layout: bool
+    pub show_mode: bool
+    pub show_paused: bool
+    pub show_title: bool
+    pub show_cpu: bool
+    pub show_memory: bool
+    pub show_battery: bool
+    pub show_clock: bool
+    pub show_date: bool
+}
+
+pub fn BarConfig.default_config() -> BarConfig {
+    BarConfig {
+        enabled: true
+        position: .Top
+        height: 30
+        font_family: "Segoe UI"
+        font_size: 13
+        bg_color: 0x001A1B26
+        fg_color: 0x00C0CAF5
+        accent_color: 0x007AA2F7
+        muted_color: 0x00565F89
+        border_color: 0x00292E42
+        urgent_color: 0x00F7768E
+        show_workspaces: true
+        show_layout: true
+        show_mode: true
+        show_paused: true
+        show_title: true
+        show_cpu: true
+        show_memory: true
+        show_battery: true
+        show_clock: true
+        show_date: true
+    }
+}
+
 /// Complete declarative WM configuration (loaded from TOML and hot-reloadable).
+@derive(Eq)
 pub struct WmConfig {
     pub outer_gap: Insets
     pub inner_gap: i32
+    pub bar: BarConfig
     pub bar_padding: Insets
     pub default_layout: LayoutKind
     pub master_ratio_permille: i32
@@ -177,6 +248,7 @@ pub fn WmConfig.default_config() -> WmConfig {
     WmConfig {
         outer_gap: Insets.all(8)
         inner_gap: 8
+        bar: BarConfig.default_config()
         bar_padding: Insets.zero()
         default_layout: .Tree
         master_ratio_permille: 550

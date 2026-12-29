@@ -69,3 +69,85 @@ test "animation and pause routes" {
     assert route(s, request_line("toggle-pause")).action == .Some(.TogglePause)
     assert route(s, request_line("exec hello")).action.is_none()
 }
+
+test "bar contract routes a dedicated snapshot subscription" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    let reply = route(s, request_line("subscribe bar"))
+    assert reply.subscribe && reply.bar
+    assert reply.body == s.json("state")
+    assert reply.action.is_none()
+    assert !route(s, request_line("subscribe")).bar
+}
+
+test "bar contract isolates events and coalesces snapshot revisions" {
+    provide { std.sys.Net.Live } {
+        let server = Server.open(0)?
+        defer server.close()
+        assert !server.has_bar_peers()
+        let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+        let bar = std.sys.Net.connect(address(server.port()?), .None)?
+        defer std.sys.Net.close_quiet(move bar)
+        let normal = std.sys.Net.connect(address(server.port()?), .None)?
+        defer std.sys.Net.close_quiet(move normal)
+        std.sys.Net.send(bar, std.bytes.of_str(request_line("subscribe bar")))?
+        std.sys.Net.send(normal, std.bytes.of_str(request_line("subscribe")))?
+        let initial = s.json("state")
+        let snapshots = std.bytes.Bytes.new()
+        let events = std.bytes.Bytes.new()
+        for _ in 0..1000 {
+            let _ = server.poll(s)
+            server.sync_bar(s)
+            if std.sys.Net.readable(bar)? > 0 { let _ = std.sys.Net.recv(bar, mut snapshots)? }
+            if std.sys.Net.readable(normal)? > 0 { let _ = std.sys.Net.recv(normal, mut events)? }
+            if snapshots.len() > initial.len() && events.len() > initial.len() { break }
+        }
+        assert server.has_bar_peers()
+        s.set_paused(true)
+        server.publish(s.drain_events())
+        server.sync_bar(s)
+        server.sync_bar(s)
+        let updated = s.json("state")
+        for _ in 0..1000 {
+            let _ = server.poll(s)
+            if std.sys.Net.readable(bar)? > 0 { let _ = std.sys.Net.recv(bar, mut snapshots)? }
+            if std.sys.Net.readable(normal)? > 0 { let _ = std.sys.Net.recv(normal, mut events)? }
+        }
+        assert snapshots.to_str()? == "$initial\n$updated\n"
+        assert events.to_str()? == "$initial\n{\"event\":\"PausedChanged\",\"paused\":true}\n"
+    }
+}
+
+test "bar contract nonblocking stream and one shot action" {
+    provide { std.sys.Net.Live } {
+        let server = Server.open(0)?
+        defer server.close()
+        let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+        let stream = BarStream.open(server.port()?)?
+        defer stream.close()
+        assert stream.poll_line().is_none()
+        for paused in [false, true] {
+            s.set_paused(paused)
+            server.sync_bar(s)
+            let snapshot = ""
+            for _ in 0..1000 {
+                let _ = server.poll(s)
+                if stream.poll_line() is .Some(line) { snapshot = line.clone(); break }
+            }
+            assert snapshot == s.json("state")
+            assert stream.is_connected()
+        }
+        assert dispatch_once(server.port()?, "dispatch toggle-pause")
+        let received = false
+        for _ in 0..1000 {
+            let actions = server.poll(s)
+            if !actions.is_empty() { received = actions[0] == .TogglePause; break }
+        }
+        assert received
+        server.close()
+        for _ in 0..1000 {
+            let _ = stream.poll_line()
+            if !stream.is_connected() { break }
+        }
+        assert !stream.is_connected()
+    }
+}
