@@ -314,6 +314,34 @@ priv fn two_panes() -> WmState {
     s
 }
 
+test "dispatch flip moves a tiled group and its focus border only in tree layout" {
+    let s = two_panes()
+    let _ = s.on_window_focused(1)
+    let _ = s.dispatch_action(.SetSplitAxis(.Vertical))
+    let before = s.on_window_shown(WindowInfo.default_normal(3, "C", "app", 1))
+    let p = s.dispatch_action(.Flip(.Horizontal))
+    assert p.placements[1].visible_rect.x == 8
+    assert p.placements[0].visible_rect.x == before.placements[1].visible_rect.x
+    assert p.placements[2].visible_rect.x == p.placements[0].visible_rect.x
+    assert s.workspaces[s.current].focus() == 3 && p.focus_window.is_none()
+    let .Some(border) = p.border else { assert false; return }
+    assert border.window_id == 3 && border.rect == p.placements[2].visible_rect
+    let kinds: Vec<LayoutKind> = [.Dwindle, .MasterStack, .Columns, .Monocle]
+    for kind in kinds {
+        let other = s.dispatch_action(.SetLayout(kind))
+        assert s.dispatch_action(.Flip(.Root)).placements == other.placements
+        assert s.dispatch_action(.SetLayout(.Tree)).placements == p.placements
+    }
+    let floating = s.dispatch_action(.ToggleFloating)
+    assert s.workspaces[s.current].focus() == 3
+    assert s.dispatch_action(.Flip(.Horizontal)).placements == floating.placements
+    assert s.dispatch_action(.Flip(.Root)).placements == floating.placements
+    let empty = WmState.new(WmConfig.default_config())
+    let _ = empty.on_monitors_changed([monitor(1, 0, 96)])
+    let noop = empty.dispatch_action(.Flip(.Root))
+    assert noop.placements.is_empty() && noop.border.is_none() && noop.focus_window.is_none()
+}
+
 test "master stack divider is local and balance restores the reloaded default" {
     let s = two_panes()
     let base = s.dispatch_action(.SetLayout(.MasterStack)).placements[0].visible_rect.w

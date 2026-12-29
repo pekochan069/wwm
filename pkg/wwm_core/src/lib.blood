@@ -310,6 +310,7 @@ pub enum Action {
     FocusDir(Direction)
     MoveDir(Direction)
     SwapDir(Direction)
+    Flip(FlipTarget)
     Resize { dir: Direction, delta_px: i32 }
     SetSplitAxis(SplitAxis)
     ToggleSplitAxis
