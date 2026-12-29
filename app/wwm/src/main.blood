@@ -8,6 +8,7 @@ priv struct Desktop {
     source: str
     path: str
     hover: u64
+    bar_retry_at: u64
     running: bool
     initialized: bool
     autostart: bool
@@ -32,6 +33,23 @@ priv fn Desktop.frame(mut d: Desktop, now: u64) needs { wwm_win32.Win32 } {
     wwm_win32.Win32.apply(items, d.state.config.hide_method, b.enabled && b.use_dwm)
     if d.animator.is_active() { wwm_win32.Win32.border_at(frame.border) }
     else { wwm_win32.Win32.border(d.border) }
+}
+
+priv fn Desktop.sync_bar(mut d: Desktop, has_bar_peers: bool, now: u64) needs { wwm_win32.Win32, std.sys.Clock, std.sys.Stdio } {
+    if d.state.config.bar.enabled {
+        if !wwm_win32.Win32.bar_running() && !has_bar_peers && now >= d.bar_retry_at {
+            let _ = wwm_win32.Win32.bar_start(d.state.config.ipc_port, d.path, d.explicit_config)
+            d.bar_retry_at = now + 5000
+        }
+    } else {
+        if wwm_win32.Win32.bar_running() { wwm_win32.Win32.bar_stop() }
+        d.bar_retry_at = 0
+    }
+    let active = wwm_win32.Win32.bar_running() || has_bar_peers
+    if active != d.state.bar_active {
+        let p = d.state.set_bar_active(active)
+        d.apply(p)
+    }
 }
 
 priv fn Desktop.sync_tray(d: Desktop) needs { wwm_win32.Win32 } {
@@ -123,6 +141,7 @@ priv fn Desktop.reload(mut d: Desktop, force: bool) needs { std.sys.Fs, std.sys.
         config.ipc_port = d.state.config.ipc_port
     }
     let _ = d.state.reload(move config)
+    d.bar_retry_at = 0
     d.refresh()
 }
 
@@ -195,7 +214,7 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
     let .Some(info) = wwm_win32.Win32.window(id) else { return }
     if e.kind == 7 || e.kind == 10 {
         if known {
-            d.state.windows[i].info.title = info.title.clone()
+            d.state.on_window_title_changed(id, info.title)
             d.state.windows[i].info.rect = info.rect
             d.state.windows[i].info.frame_insets = info.frame_insets
         }
@@ -224,7 +243,9 @@ priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.s
         return 1
     }
     defer wwm_win32.Win32.shutdown()
+    defer wwm_win32.Win32.bar_stop()
     d.refresh()
+    d.sync_bar(server.has_bar_peers(), now_ms())
     d.initialized = true
     d.autostart = wwm_win32.Win32.autostart_status()
     d.sync_tray()
@@ -259,8 +280,10 @@ priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.s
             d.sync_tray()
             check_at = now + 750
         }
+        d.sync_bar(server.has_bar_peers(), now)
         if now >= render_at && d.animator.is_active() { d.frame(now); render_at = now + 8 }
         server.publish(d.state.drain_events())
+        server.sync_bar(d.state)
     }
     0
 }
@@ -400,7 +423,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, 
         return 0
     }
     let desktop = Desktop { state, animator: wwm_core.Animator.new(), targets: [], border: .None,
-        source, path, hover: 0, running: true, initialized: false, autostart: false,
+        source, path, hover: 0, bar_retry_at: 0, running: true, initialized: false, autostart: false,
         explicit_config: explicit, ready_event, last_ws: 0, last_mon: 0, drag_override: .None }
     desktop.run()?
 }
