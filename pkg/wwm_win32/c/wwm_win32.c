@@ -89,6 +89,80 @@ static BOOL daemon_command(wchar_t *exe, wchar_t *cmd, const wchar_t *ready,
   return n > 0 && n < PATH_CAP - 1;
 }
 
+static HANDLE bar_process;
+static DWORD bar_pid;
+
+static void release_bar_process(void) {
+  CloseHandle(bar_process);
+  bar_process = NULL;
+  bar_pid = 0;
+}
+
+int wwm_win32_bar_running(void) {
+  if (!bar_process)
+    return 0;
+  if (WaitForSingleObject(bar_process, 0) == WAIT_TIMEOUT)
+    return 1;
+  release_bar_process();
+  return 0;
+}
+
+int wwm_win32_bar_start(unsigned port, const char *config, size_t len,
+                        unsigned explicit_config) {
+  if (wwm_win32_bar_running())
+    return 1;
+  wchar_t exe[PATH_CAP], cmd[PATH_CAP], path[PATH_CAP] = {0};
+  if (!module_path(exe))
+    return 0;
+  wchar_t *sep = wcsrchr(exe, L'\\');
+  static const wchar_t name[] = L"wwmbar.exe";
+  if (!sep || sep + 1 - exe + ARRAYSIZE(name) > PATH_CAP)
+    return 0;
+  wmemcpy(sep + 1, name, ARRAYSIZE(name));
+  BOOL use_config = explicit_config && len;
+  if (use_config && !absolute_path(config, len, path))
+    return 0;
+  int n = swprintf(cmd, PATH_CAP, L"\"%ls\" --port %u --parent-pid %lu%ls%ls%ls",
+                   exe, port, GetCurrentProcessId(),
+                   use_config ? L" --config \"" : L"", path, use_config ? L"\"" : L"");
+  if (n <= 0 || n >= PATH_CAP)
+    return 0;
+  STARTUPINFOW si = {0};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  PROCESS_INFORMATION pi;
+  if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL,
+                      &si, &pi))
+    return 0;
+  bar_process = pi.hProcess;
+  bar_pid = pi.dwProcessId;
+  CloseHandle(pi.hThread);
+  return 1;
+}
+
+static BOOL CALLBACK close_bar_window(HWND hwnd, LPARAM unused) {
+  (void)unused;
+  DWORD pid = 0;
+  wchar_t name[64];
+  GetWindowThreadProcessId(hwnd, &pid);
+  if (pid == bar_pid && GetClassNameW(hwnd, name, ARRAYSIZE(name)) &&
+      !wcscmp(name, L"WwmStatusBar"))
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+  return TRUE;
+}
+
+void wwm_win32_bar_stop(void) {
+  if (!wwm_win32_bar_running())
+    return;
+  EnumWindows(close_bar_window, 0);
+  if (WaitForSingleObject(bar_process, 1500) == WAIT_TIMEOUT) {
+    TerminateProcess(bar_process, 0);
+    WaitForSingleObject(bar_process, 500);
+  }
+  release_bar_process();
+}
+
 static CRITICAL_SECTION tray_lock;
 static BOOL tray_added;
 
@@ -115,7 +189,7 @@ int wwm_win32_spawn_background(const char *config, size_t len,
     CloseHandle(ready);
     return 1;
   }
-  STARTUPINFOW si = {sizeof(si)};
+  STARTUPINFOW si = {.cb = sizeof(si)};
   si.dwFlags = STARTF_USESHOWWINDOW;
   si.wShowWindow = SW_HIDE;
   PROCESS_INFORMATION pi;
@@ -223,10 +297,12 @@ int wwm_win32_init_dpi(void) {
       DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 }
 static BOOL CALLBACK monitor_cb(HMONITOR m, HDC dc, LPRECT area, LPARAM arg) {
+  (void)dc;
+  (void)area;
   List *l = (List *)arg;
   if (l->n == l->cap)
     return FALSE;
-  MONITORINFO info = {sizeof info};
+  MONITORINFO info = {.cbSize = sizeof info};
   if (!GetMonitorInfoW(m, &info))
     return TRUE;
   RECT r = info.rcMonitor, a = info.rcWork;
@@ -374,7 +450,7 @@ int wwm_win32_text(Id id, unsigned field, char *buf, size_t cap) {
   const wchar_t *p = tmp;
   HWND h = hwnd(id);
   if (field == 0) {
-    MONITORINFOEXW mi = {sizeof mi};
+    MONITORINFOEXW mi = {.cbSize = sizeof mi};
     if (GetMonitorInfoW((HMONITOR)h, (MONITORINFO *)&mi))
       wcscpy_s(tmp, 4096, mi.szDevice);
   } else if (field == 1)
@@ -417,7 +493,7 @@ static void restore(Record *r) {
   if (r->hidden == 2) {
     RECT saved = r->saved;
     if (!MonitorFromRect(&saved, MONITOR_DEFAULTTONULL)) {
-      MONITORINFO m = {sizeof m};
+      MONITORINFO m = {.cbSize = sizeof m};
       if (GetMonitorInfoW(MonitorFromRect(&saved, MONITOR_DEFAULTTONEAREST),
                           &m)) {
         saved.left = m.rcWork.left;
@@ -673,7 +749,7 @@ int wwm_win32_launch(const char *cmd, size_t n) {
   if (!len)
     return 0;
   line[len] = 0;
-  STARTUPINFOW si = {sizeof si};
+  STARTUPINFOW si = {.cb = sizeof si};
   PROCESS_INFORMATION pi;
   if (!CreateProcessW(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
     return 0;
@@ -704,6 +780,9 @@ static void enqueue(Event e) {
 static void CALLBACK on_event(HWINEVENTHOOK hook, DWORD event, HWND h,
                               LONG object, LONG child, DWORD thread,
                               DWORD time) {
+  (void)hook;
+  (void)thread;
+  (void)time;
   if (!h || object != OBJID_WINDOW || child != CHILDID_SELF)
     return;
   if (event != EVENT_OBJECT_DESTROY && GetAncestor(h, GA_ROOT) != h)
@@ -749,7 +828,7 @@ static void CALLBACK on_event(HWINEVENTHOOK hook, DWORD event, HWND h,
   default:
     return;
   }
-  enqueue((Event){(Id)h, kind});
+  enqueue((Event){(Id)h, kind, 0, 0});
 }
 static BOOL down(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 static LRESULT CALLBACK on_key(int code, WPARAM msg, LPARAM data) {
@@ -845,7 +924,7 @@ static HICON create_tray_icon(BOOL paused) {
 }
 
 static void notify_tray(DWORD action) {
-  NOTIFYICONDATAW nid = {sizeof(nid)};
+  NOTIFYICONDATAW nid = {.cbSize = sizeof(nid)};
   nid.hWnd = tray_window;
   nid.uID = TRAY_ICON_UID;
   if (action != NIM_DELETE) {
@@ -986,7 +1065,7 @@ static DWORD WINAPI tray_main(void *unused) {
   LeaveCriticalSection(&tray_lock);
   if (h)
     DestroyWindow(h);
-  for (int i = 0; i < ARRAYSIZE(tray_icons); i++) {
+  for (size_t i = 0; i < ARRAYSIZE(tray_icons); i++) {
     if (tray_icons[i])
       DestroyIcon(tray_icons[i]);
     tray_icons[i] = NULL;
@@ -1001,7 +1080,7 @@ static LRESULT CALLBACK message_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
   }
   if (msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED ||
       msg == WM_SETTINGCHANGE || msg == WM_POWERBROADCAST)
-    enqueue((Event){0, 12});
+    enqueue((Event){0, 12, 0, 0});
   if (msg == WM_CLOSE || msg == WM_ENDSESSION) {
     InterlockedExchange(&stopping, 1);
     return 0;
@@ -1047,11 +1126,12 @@ static void stop_tray(void) {
 }
 
 void wwm_win32_shutdown(void) {
+  wwm_win32_bar_stop();
   if (keyboard) {
     UnhookWindowsHookEx(keyboard);
     keyboard = NULL;
   }
-  for (int i = 0; i < ARRAYSIZE(hooks); i++)
+  for (size_t i = 0; i < ARRAYSIZE(hooks); i++)
     if (hooks[i]) {
       UnhookWinEvent(hooks[i]);
       hooks[i] = NULL;
@@ -1114,7 +1194,7 @@ int wwm_win32_start(void) {
                        {EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE},
                        {EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE},
                        {EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED}};
-  for (int i = 0; i < ARRAYSIZE(hooks); i++) {
+  for (size_t i = 0; i < ARRAYSIZE(hooks); i++) {
     hooks[i] = SetWinEventHook(ranges[i][0], ranges[i][1], NULL, on_event, 0, 0,
                                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     if (!hooks[i])
@@ -1159,9 +1239,9 @@ void wwm_win32_pump_messages(unsigned timeout) {
 int wwm_win32_poll_events(Event *out, size_t cap) {
   size_t n = 0;
   if (stopping && cap)
-    out[n++] = (Event){0, 13};
+    out[n++] = (Event){0, 13, 0, 0};
   if (dropped && n < cap) {
-    out[n++] = (Event){0, 12};
+    out[n++] = (Event){0, 12, 0, 0};
     dropped = FALSE;
   }
   while (head != tail && n < cap) {

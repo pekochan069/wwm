@@ -8,6 +8,7 @@ blood test
 blood lint
 blood build wwm.main -o wwm.exe
 blood build wwmctl.main -o wwmctl.exe
+blood build wwmbar.main -o wwmbar.exe
 .\wwm.exe --probe
 ```
 
@@ -57,6 +58,20 @@ Quit from the tray, press Alt+Shift+E or use `wwmctl dispatch quit`. Normal shut
 Monitor indices start at zero from the left. Gaps and padding use 96-DPI logical pixels. Configured workspace slots remain addressable when empty. Leaving an empty workspace resets layout overrides unless `keep_alive` is true.
 
 The parser supports the tables and one-line scalar assignments in the example file. Each explicitly defined array of tables replaces its built-in list. Invalid edits leave the previous configuration active. Restart for port changes.
+
+## Status bar
+
+Keep `wwmbar.exe` beside `wwm.exe`. By default, wwm starts a native bar on each monitor and stops it on exit. Edit `[bar]` in `wwm.toml` to change the position (`"top"` or `"bottom"`), height, font, colors and individual widgets. wwm reloads changes automatically. Set `enabled = false` to stop the managed bar.
+
+wwm adds the DPI-scaled bar height to `bar_padding` while the managed bar runs or a `subscribe bar` client is connected. Fullscreen hides the bar on that monitor.
+
+Click a workspace to switch to it, the layout to cycle layouts or the status badge to pause or resume tiling. The bar also shows the key mode, focused app and title, CPU and memory usage, battery status when available, and date and time.
+
+To run the bar separately, disable automatic startup and connect to the running daemon. Use `--foreground` to keep the console open.
+
+```powershell
+.\wwmbar.exe --port 6123 --config .\wwm.toml --foreground
+```
 
 ## Animations
 
