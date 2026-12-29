@@ -22,7 +22,6 @@ priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 
 
 priv fn Desktop.frame(mut d: Desktop, now: u64) needs { wwm_win32.Win32 } {
     let items = d.targets.clone()
-    let was_active = d.animator.is_active()
     let frame = d.animator.tick_frame(now, d.border)
     for (id, rect) in frame.windows {
         for p in mut items {
@@ -31,7 +30,7 @@ priv fn Desktop.frame(mut d: Desktop, now: u64) needs { wwm_win32.Win32 } {
     }
     let b = d.state.config.border
     wwm_win32.Win32.apply(items, d.state.config.hide_method, b.enabled && b.use_dwm)
-    if was_active { wwm_win32.Win32.border_at(frame.border) }
+    if d.animator.is_active() { wwm_win32.Win32.border_at(frame.border) }
     else { wwm_win32.Win32.border(d.border) }
 }
 
