@@ -97,6 +97,10 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
             "exit-mode" => .Some(.ExitMode)
             "reload" => .Some(.ReloadConfig)
             "reconcile" => .Some(.Reconcile)
+            "toggle-animation" => .Some(.ToggleAnimation)
+            "toggle-pause" => .Some(.TogglePause)
+            "pause" => .Some(.SetPause(true))
+            "resume" => .Some(.SetPause(false))
             "quit" => .Some(.Quit)
             _ => .None
         }
@@ -104,6 +108,12 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
     let rest = text[args[0].len()..text.len()].trim()
     if rest.is_empty() { return .None }
     match args[0] {
+        "animation" => return match rest {
+            "on" => .Some(.SetAnimation(true))
+            "off" => .Some(.SetAnimation(false))
+            "toggle" => .Some(.ToggleAnimation)
+            _ => .None
+        }
         "split" => return match rest {
             "horizontal" | "h" => .Some(.SetSplitAxis(.Horizontal))
             "vertical" | "v" => .Some(.SetSplitAxis(.Vertical))
@@ -264,8 +274,17 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
             }
             "[border].use_dwm" => c.border.use_dwm = boolean(v, line)?
             "[border].use_overlay" => c.border.use_overlay = boolean(v, line)?
-            "[animation].enabled" => c.animation_enabled = boolean(v, line)?
-            "[animation].duration_ms" => c.animation_duration_ms = number(v, line, 0, 5000)?.to_u32()
+            "[animation].curve" => {
+                let .Some(value) = wwm_core.AnimationCurve.parse(string_value(v, line)?) else { fail invalid(line, path) }
+                c.animation.curve = value
+            }
+            "[animation].border_duration_ms" => c.animation.border_duration_ms = number(v, line, 0, 5000)?.to_u32()
+            "[animation].window_move" => c.animation.window_move = boolean(v, line)?
+            "[animation].window_open" => c.animation.window_open = boolean(v, line)?
+            "[animation].workspace_switch" => c.animation.workspace_switch = boolean(v, line)?
+            "[animation].border_glide" => c.animation.border_glide = boolean(v, line)?
+            "[animation].enabled" => c.animation.enabled = boolean(v, line)?
+            "[animation].duration_ms" => c.animation.duration_ms = number(v, line, 0, 5000)?.to_u32()
             "[ipc].port" => c.ipc_port = number(v, line, 1, 65535)?.to_u16()
             "[[workspace]].name" => {
                 let name = string_value(v, line)?

@@ -307,6 +307,10 @@ pub enum Action {
     ToggleSplitAxis
     CycleLayout
     SetLayout(LayoutKind)
+    ToggleAnimation
+    SetAnimation(bool)
+    TogglePause
+    SetPause(bool)
     ToggleFloating
     ToggleFullscreen
     CloseFocused
@@ -333,6 +337,8 @@ pub enum WmEvent {
     WindowManaged { window_id: u64, workspace: str }
     WindowUnmanaged { window_id: u64 }
     LayoutChanged { workspace: str, layout: LayoutKind }
+    PausedChanged { paused: bool }
+    AnimationChanged { enabled: bool }
     ModeChanged { mode: str }
     MonitorsChanged { count: u64 }
     ConfigReloaded

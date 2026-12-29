@@ -7,6 +7,7 @@ test "starter reproduces all default tables" {
     assert c.workspaces == defaults.workspaces
     assert c.rules == defaults.rules
     assert c.border == defaults.border
+    assert c.animation == defaults.animation
     assert c.ipc_port == 6123
 }
 
@@ -60,4 +61,32 @@ test "action whitespace and split axes preserve exec argument spacing" {
     assert parse_action("split v") == .Some(.SetSplitAxis(.Vertical))
     assert parse_action("split diagonal").is_none()
     assert parse_action("exec\ttool  \"a   b\"\t-c") == .Some(.Exec("tool  \"a   b\"\t-c"))
+}
+
+test "animation settings and curve aliases" {
+    let c = parse("[animation]\nenabled=false\nduration_ms=0\nborder_duration_ms=5000\ncurve='expo'\nwindow_move=false\nwindow_open=false\nworkspace_switch=false\nborder_glide=false")?
+    let a = c.animation
+    assert !a.enabled && a.duration_ms == 0 && a.border_duration_ms == 5000
+    assert a.curve == .EaseOutExpo && a.curve.name() == "ease_out_expo"
+    assert !a.window_move && !a.window_open && !a.workspace_switch && !a.border_glide
+    assert wwm_core.AnimationCurve.parse("cubic") == .Some(.EaseOutCubic)
+    assert wwm_core.AnimationCurve.parse("quint") == .Some(.EaseOutQuint)
+    let n = try {
+        let _ = parse("[animation]\nenabled=true\ncurve='bad'")?
+        0
+    } catch { ConfigError { line, .. } => line }
+    assert n == 3
+    assert (try parse("[animation]\nduration_ms=-1")).is_err()
+    assert (try parse("[animation]\nborder_duration_ms=5001")).is_err()
+}
+
+test "animation and pause actions" {
+    assert parse_action("toggle-animation") == .Some(.ToggleAnimation)
+    assert parse_action("animation on") == .Some(.SetAnimation(true))
+    assert parse_action("animation off") == .Some(.SetAnimation(false))
+    assert parse_action("animation toggle") == .Some(.ToggleAnimation)
+    assert parse_action("toggle-pause") == .Some(.TogglePause)
+    assert parse_action("pause") == .Some(.SetPause(true))
+    assert parse_action("resume") == .Some(.SetPause(false))
+    assert parse_action("animation maybe").is_none()
 }

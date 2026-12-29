@@ -8,51 +8,69 @@ pub struct WindowAnim {
     pub target_rect: Rect
     pub start_ms: u64
     pub duration_ms: u32
+    pub curve: AnimationCurve
 }
 
-/// Manages active window layout animations with ease-out cubic curves.
+@derive(Copy, Eq, Show)
+pub struct BorderAnim {
+    pub window_id: u64
+    pub start_rect: Rect
+    pub target_rect: Rect
+    pub color: u32
+    pub width: i32
+    pub start_ms: u64
+    pub duration_ms: u32
+    pub curve: AnimationCurve
+}
+
+pub struct AnimFrame {
+    pub windows: Vec<(u64, Rect)>
+    pub border: Option<BorderTarget>
+}
+
+/// Manages active window layout animations with per-track easing.
 pub struct Animator {
     pub tracks: Vec<WindowAnim>
+    pub border_track: Option<BorderAnim>
 }
 
 pub fn Animator.new() -> Animator {
-    Animator { tracks: [] }
+    Animator { tracks: [], border_track: .None }
 }
 
 pub fn Animator.is_active(a: Animator) -> bool {
-    !a.tracks.is_empty()
+    !a.tracks.is_empty() || a.border_track.is_some()
 }
 
 pub fn Animator.clear(mut a: Animator) {
     a.tracks.clear()
+    a.clear_border()
 }
 
 /// Starts or retargets an animation for `window_id` from `current` to `target`.
 pub fn Animator.animate(mut a: Animator, window_id: u64, current: Rect, target: Rect, now_ms: u64, duration_ms: u32) {
-    if current == target || duration_ms == 0 {
+    a.animate_curve(window_id, current, target, now_ms, duration_ms, .EaseOutCubic)
+}
+
+pub fn Animator.animate_curve(mut a: Animator, window_id: u64, current: Rect, target: Rect,
+    now_ms: u64, duration_ms: u32, curve: AnimationCurve) {
+    if duration_ms == 0 {
         a.remove(window_id)
         return
     }
+    let next = WindowAnim { window_id, start_rect: current, target_rect: target, start_ms: now_ms, duration_ms, curve }
     for i in 0..a.tracks.len() {
         if a.tracks[i].window_id == window_id {
-            let from = eval_track(a.tracks[i], now_ms)
-            a.tracks[i] = WindowAnim {
-                window_id
-                start_rect: from
-                target_rect: target
-                start_ms: now_ms
-                duration_ms
+            next.start_rect = eval_track(a.tracks[i], now_ms)
+            if next.start_rect == target {
+                let _ = a.tracks.try_remove(i)
+            } else {
+                a.tracks[i] = next
             }
             return
         }
     }
-    a.tracks.push(WindowAnim {
-        window_id
-        start_rect: current
-        target_rect: target
-        start_ms: now_ms
-        duration_ms
-    })
+    if current != target { a.tracks.push(next) }
 }
 
 pub fn Animator.remove(mut a: Animator, window_id: u64) {
@@ -100,14 +118,169 @@ pub fn ease_out_cubic_permille(t_permille: i32) -> i32 {
 }
 
 priv fn eval_track(tr: WindowAnim, now_ms: u64) -> Rect {
-    if tr.duration_ms == 0 {
-        return tr.target_rect
+    let t = progress(tr.start_ms, tr.duration_ms, tr.curve, now_ms)
+    tr.start_rect.lerp_permille(tr.target_rect, t)
+}
+
+priv fn progress(start_ms: u64, duration_ms: u32, curve: AnimationCurve, now_ms: u64) -> i32 {
+    let elapsed = if now_ms > start_ms { now_ms - start_ms } else { 0 }
+    if elapsed >= duration_ms.to_u64() { return 1000 }
+    eval_curve_permille(curve, (elapsed * 1000 / duration_ms.to_u64()).to_i32())
+}
+
+pub fn eval_curve_permille(curve: AnimationCurve, t_permille: i32) -> i32 {
+    if t_permille <= 0 { return 0 }
+    if t_permille >= 1000 { return 1000 }
+    let t = t_permille.to_i64()
+    match curve {
+        .Linear => t_permille
+        .EaseOutCubic => ease_out_cubic_permille(t_permille)
+        .EaseOutQuint => {
+            let x = 1000 - t
+            (1000 - x * x * x * x * x / 1_000_000_000_000).to_i32()
+        }
+        .EaseOutExpo => {
+            // Interpolate between successive halvings every 100 permille.
+            let remaining = 1000 - 5 * (t % 100)
+            (1000 - (remaining >> (t / 100))).to_i32()
+        }
     }
-    let elapsed = if now_ms > tr.start_ms { now_ms - tr.start_ms } else { 0 }
-    if elapsed >= tr.duration_ms.to_u64() {
-        return tr.target_rect
+}
+
+pub fn open_start_rect(target: Rect) -> Rect {
+    if target.w <= 120 || target.h <= 80 { return target }
+    let dx = std.num.min((target.w.to_i64() * 3 / 100).to_i32(), (target.w - 120) / 2)
+    let dy = std.num.min((target.h.to_i64() * 3 / 100).to_i32(), (target.h - 80) / 2)
+    Rect.new(target.x + dx, target.y + dy, target.w - 2 * dx, target.h - 2 * dy)
+}
+
+pub fn workspace_slide_start_rect(target: Rect, work_area: Rect, dir: i32, dpi: u32) -> Rect {
+    if dir == 0 || !target.is_valid() || !work_area.is_valid() { return target }
+    let distance = scale_px(36, dpi).to_i64()
+    let shift = if dir > 0 { distance } else { -distance }
+    let left = work_area.x.to_i64()
+    let right = left + work_area.w.to_i64()
+    let min_w = std.num.min(80, std.num.min(target.w, work_area.w)).to_i64()
+    let start = target.x.to_i64() + shift
+    let x = std.num.clamp(start, left, right - min_w)
+    let end = std.num.clamp(start + target.w.to_i64(), x + min_w, right)
+    let h = std.num.min(target.h, work_area.h)
+    let y = std.num.clamp(target.y, work_area.y, work_area.bottom() - h)
+    Rect.new(x.to_i32(), y, (end - x).to_i32(), h)
+}
+
+pub fn Animator.plan_transition(mut a: Animator, config: AnimationConfig, old_targets: Vec<WindowPlacement>,
+    new_targets: Vec<WindowPlacement>, old_border: Option<BorderTarget>, new_border: Option<BorderTarget>,
+    ws_slide_dir: i32, work_areas: Vec<(u64, Rect, u32)>, animate_new: bool, now_ms: u64) {
+    if !config.enabled {
+        a.clear()
+        return
     }
-    let linear = (elapsed * 1000 / tr.duration_ms.to_u64()).to_i32()
-    let eased = ease_out_cubic_permille(linear)
-    tr.start_rect.lerp_permille(tr.target_rect, eased)
+    let i: u64 = 0
+    while i < a.tracks.len() {
+        let id = a.tracks[i].window_id
+        if placement_for(new_targets, id) is .Some(p) {
+            if p.visible {
+                i += 1
+                continue
+            }
+        }
+        let _ = a.tracks.try_remove(i)
+    }
+    for target in new_targets {
+        if !target.visible { continue }
+        let id = target.window_id
+        let rect = target.visible_rect
+        let old = placement_for(old_targets, id)
+        if old is .Some(p) {
+            if p.visible {
+                if p.visible_rect != rect {
+                    if config.window_move {
+                        a.animate_curve(id, p.visible_rect, rect, now_ms, config.duration_ms, config.curve)
+                    } else {
+                        a.remove(id)
+                    }
+                }
+                continue
+            }
+        }
+        let from = if old.is_none() && animate_new && config.window_open { open_start_rect(rect) } else { rect }
+        if config.workspace_switch && ws_slide_dir != 0 {
+            for area in work_areas {
+                if area.0 == id {
+                    from = workspace_slide_start_rect(rect, area.1, ws_slide_dir, area.2)
+                    break
+                }
+            }
+        }
+        if from != rect { a.animate_curve(id, from, rect, now_ms, config.duration_ms, config.curve) }
+    }
+    let .Some(nb) = new_border else {
+        a.clear_border()
+        return
+    }
+    if !config.border_glide || config.border_duration_ms == 0 {
+        a.clear_border()
+        return
+    }
+    if old_border is .Some(ob) {
+        if ob.window_id != nb.window_id {
+            a.animate_border(nb, ob.rect, now_ms, config.border_duration_ms, config.curve)
+            return
+        }
+    }
+    if a.border_track is .Some(bt) {
+        if bt.window_id != nb.window_id { a.clear_border() }
+    }
+}
+
+priv fn placement_for(targets: Vec<WindowPlacement>, id: u64) -> Option<WindowPlacement> {
+    for target in targets {
+        if target.window_id == id { return .Some(target) }
+    }
+    .None
+}
+
+pub fn Animator.animate_border(mut a: Animator, target: BorderTarget, from_rect: Rect, now_ms: u64,
+    duration_ms: u32, curve: AnimationCurve) {
+    if duration_ms == 0 || from_rect == target.rect {
+        a.clear_border()
+        return
+    }
+    let start_rect = if a.border_track is .Some(bt) { bt.rect_at(now_ms) } else { from_rect }
+    a.border_track = .Some(BorderAnim {
+        window_id: target.window_id, start_rect, target_rect: target.rect, color: target.color,
+        width: target.width, start_ms: now_ms, duration_ms, curve
+    })
+}
+
+priv fn BorderAnim.rect_at(bt: BorderAnim, now_ms: u64) -> Rect {
+    bt.start_rect.lerp_permille(bt.target_rect, progress(bt.start_ms, bt.duration_ms, bt.curve, now_ms))
+}
+
+pub fn Animator.clear_border(mut a: Animator) {
+    a.border_track = .None
+}
+
+pub fn Animator.tick_frame(mut a: Animator, now_ms: u64, steady_border: Option<BorderTarget>) -> AnimFrame {
+    let windows = a.tick(now_ms)
+    let border = steady_border
+    if a.border_track is .Some(bt) {
+        border = .Some(BorderTarget {
+            window_id: bt.window_id, rect: bt.rect_at(now_ms), color: bt.color, width: bt.width, visible: true
+        })
+        if now_ms >= bt.start_ms && now_ms - bt.start_ms >= bt.duration_ms.to_u64() {
+            a.clear_border()
+        }
+    } else if steady_border is .Some(b) {
+        for window in windows {
+            if window.0 == b.window_id {
+                let moving = b
+                moving.rect = window.1
+                border = .Some(moving)
+                break
+            }
+        }
+    }
+    AnimFrame { windows, border }
 }

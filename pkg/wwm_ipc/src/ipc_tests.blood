@@ -55,3 +55,17 @@ test "subscriber receives a snapshot then newline framed events" {
         assert buf.to_str()?.ends_with("\n")
     }
 }
+
+test "animation and pause routes" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    assert route(s, request_line("dispatch toggle-animation")).action == .Some(.ToggleAnimation)
+    assert route(s, request_line("dispatch animation off")).action == .Some(.SetAnimation(false))
+    assert route(s, request_line("animation on")).action == .Some(.SetAnimation(true))
+    assert route(s, request_line("animation off")).action == .Some(.SetAnimation(false))
+    assert route(s, request_line("animation toggle")).action == .Some(.ToggleAnimation)
+    assert route(s, request_line("toggle-animation")).action == .Some(.ToggleAnimation)
+    assert route(s, request_line("pause")).action == .Some(.SetPause(true))
+    assert route(s, request_line("resume")).action == .Some(.SetPause(false))
+    assert route(s, request_line("toggle-pause")).action == .Some(.TogglePause)
+    assert route(s, request_line("exec hello")).action.is_none()
+}

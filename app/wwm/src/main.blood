@@ -35,13 +35,13 @@ priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.W
     let now = now_ms()
     let c = d.state.config
     wwm_win32.Win32.sync_keys(c.keybinds, d.state.mode)
-    if !c.animation_enabled { d.animator.clear() }
+    if !c.animation.enabled { d.animator.clear() }
     for target in p.placements {
         if !target.visible { d.animator.remove(target.window_id); continue }
-        if c.animation_enabled {
+        if c.animation.enabled {
             for old in d.targets {
                 if old.window_id == target.window_id && old.visible && old.visible_rect != target.visible_rect {
-                    d.animator.animate(target.window_id, old.visible_rect, target.visible_rect, now, c.animation_duration_ms)
+                    d.animator.animate(target.window_id, old.visible_rect, target.visible_rect, now, c.animation.duration_ms)
                     break
                 }
             }

@@ -27,7 +27,11 @@ pub fn route(s: wwm_core.WmState, line: str) -> Reply {
             r.body = s.json(name)
         }
     } else {
-        if cmd == "reload" || cmd == "reconcile" { r.action = wwm_config.parse_action(cmd) }
+        match cmd {
+            "reload" | "reconcile" | "pause" | "resume" | "toggle-pause" | "toggle-animation" |
+            "animation on" | "animation off" | "animation toggle" => r.action = wwm_config.parse_action(cmd)
+            _ => ()
+        }
         if cmd.starts_with("dispatch ") { r.action = wwm_config.parse_action(cmd[9..cmd.len()]) }
         if r.action.is_some() { r.body = "{\"ok\":true}" }
     }

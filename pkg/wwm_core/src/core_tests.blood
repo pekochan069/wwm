@@ -350,3 +350,167 @@ test "stacked monitors sort by y then id at equal x" {
     assert s.monitors[1].id == 1
     assert s.monitors[2].id == 2
 }
+
+test "animation state emits changes once" {
+    let s = two_panes()
+    let _ = s.drain_events()
+    assert s.json("state").contains("\"animation_enabled\":true")
+    let _ = s.on_key_pressed(KeyStroke { mods: MOD_ALT | MOD_SHIFT, vk: 0x41 })
+    assert !s.config.animation.enabled
+    let _ = s.dispatch_action(.SetAnimation(false))
+    let events = s.drain_events()
+    assert events.len() == 1
+    assert events[0].json() == "{\"event\":\"AnimationChanged\",\"enabled\":false}"
+    let _ = s.dispatch_action(.SetAnimation(true))
+    assert s.config.animation.enabled
+}
+
+test "pause gates keys and plans until resume" {
+    let s = two_panes()
+    let _ = s.dispatch_action(.EnterMode("resize"))
+    let _ = s.drain_events()
+    assert s.json("state").contains("\"paused\":false")
+    let p = s.dispatch_action(.SetPause(true))
+    assert p.placements.is_empty() && p.border.is_none() && !p.reconcile_requested
+    assert s.mode == "default" && s.json("state").contains("\"paused\":true")
+    assert s.plan().placements.is_empty()
+    let mods = MOD_ALT | MOD_SHIFT
+    let _ = s.on_key_pressed(KeyStroke { mods, vk: 0x41 })
+    assert s.config.animation.enabled
+    assert !s.on_key_pressed(KeyStroke { mods, vk: 0x52 }).reload_requested
+    assert s.on_key_pressed(KeyStroke { mods, vk: 0x45 }).quit_requested
+    assert s.dispatch_action(.ReloadConfig).reload_requested
+    assert s.dispatch_action(.ToggleFloating).placements.is_empty()
+    let _ = s.dispatch_action(.SetPause(true))
+    let events = s.drain_events()
+    assert events.len() == 1
+    assert events[0].json() == "{\"event\":\"PausedChanged\",\"paused\":true}"
+    let _ = s.dispatch_action(.ToggleAnimation)
+    assert !s.config.animation.enabled
+    let key = KeyStroke { mods, vk: 0x50 }
+    assert s.on_key_pressed(key).reconcile_requested
+    assert !s.paused && !s.plan().placements.is_empty()
+    assert !s.on_key_pressed(key).reconcile_requested
+    assert s.dispatch_action(.SetPause(false)).reconcile_requested
+    assert !s.dispatch_action(.SetPause(false)).reconcile_requested
+}
+
+test "curves are monotone across every permille" {
+    let curves: Vec<AnimationCurve> = [.Linear, .EaseOutCubic, .EaseOutQuint, .EaseOutExpo]
+    for curve in curves {
+        assert AnimationCurve.parse(curve.name()) == .Some(curve)
+        assert eval_curve_permille(curve, -1) == 0
+        assert eval_curve_permille(curve, 0) == 0
+        let last: i32 = 0
+        for t in 1..=1000 {
+            let value = eval_curve_permille(curve, t.to_i32())
+            assert value >= last && value <= 1000
+            last = value
+        }
+        assert last == 1000 && eval_curve_permille(curve, 1001) == 1000
+    }
+    assert eval_curve_permille(.Linear, 500) == 500
+    assert eval_curve_permille(.EaseOutCubic, 500) == 875
+    assert eval_curve_permille(.EaseOutQuint, 500) == 969
+    assert eval_curve_permille(.EaseOutExpo, 100) == 500
+}
+
+test "opening and workspace starts stay inside either monitor" {
+    assert open_start_rect(Rect.new(0, 0, 1000, 500)) == Rect.new(30, 15, 940, 470)
+    assert open_start_rect(Rect.empty()) == Rect.empty()
+    let small = Rect.new(1, 2, 100, 60)
+    assert open_start_rect(small) == small
+    let origins: Vec<i32> = [-1600, 1600]
+    let directions: Vec<i32> = [-1, 1]
+    for x in origins {
+        let area = Rect.new(x, 20, 1600, 880)
+        for dir in directions {
+            let middle = Rect.new(x + 100, 40, 600, 400)
+            let shifted = workspace_slide_start_rect(middle, area, dir, 144)
+            assert shifted.x == middle.x + dir * 54 && shifted.w == 600
+            let full = workspace_slide_start_rect(area, area, dir, 96)
+            assert full.w == 1564
+            for target in [area, Rect.new(x, 20, 80, 90), Rect.new(x + 1550, 20, 50, 90)] {
+                let r = workspace_slide_start_rect(target, area, dir, 192)
+                assert r.is_valid() && r.w >= std.num.min(target.w, 80)
+                assert r.x >= area.x && r.right() <= area.right()
+                assert r.y >= area.y && r.bottom() <= area.bottom()
+            }
+        }
+    }
+}
+
+test "transition plans move open reveal and prune windows" {
+    let s = two_panes()
+    let old = s.plan().placements[0]
+    let next = old
+    next.visible_rect = Rect.new(100, 50, 1000, 500)
+    let cfg = AnimationConfig.default_config()
+    cfg.curve = .Linear
+    let a = Animator.new()
+    a.plan_transition(cfg, [old], [next], .None, .None, 0, [], false, 0)
+    assert a.is_active()
+    assert a.tick(0)[0].1 == old.visible_rect
+    let mid = a.tick(70)[0].1
+    assert mid == old.visible_rect.lerp_permille(next.visible_rect, 500)
+    a.plan_transition(cfg, [next], [old], .None, .None, 0, [], false, 70)
+    assert a.tick(70)[0].1 == mid
+    let hidden = next
+    hidden.visible = false
+    a.plan_transition(cfg, [old], [hidden], .None, .None, 0, [], false, 80)
+    assert !a.is_active()
+    a.plan_transition(cfg, [], [next], .None, .None, 0, [], false, 90)
+    assert !a.is_active()
+    a.plan_transition(cfg, [], [next], .None, .None, 0, [], true, 100)
+    assert a.tick(100)[0].1 == Rect.new(130, 65, 940, 470)
+    a.plan_transition(cfg, [next], [], .None, .None, 0, [], false, 120)
+    assert !a.is_active()
+    let areas: Vec<(u64, Rect, u32)> = [(next.window_id, Rect.new(0, 0, 1600, 900), 144)]
+    a.plan_transition(cfg, [hidden], [next], .None, .None, -1, areas, false, 150)
+    assert a.tick(150)[0].1.x == 46
+    assert a.tick(290)[0].1 == next.visible_rect
+    a.plan_transition(cfg, [], [next], .None, .None, 1, areas, true, 300)
+    assert a.tick(300)[0].1.x == 154
+    cfg.window_move = false
+    a.plan_transition(cfg, [next], [old], .None, .None, 0, [], false, 305)
+    assert !a.is_active()
+    cfg.window_open = false
+    cfg.workspace_switch = false
+    a.plan_transition(cfg, [old], [next], .None, .None, 0, [], false, 310)
+    a.plan_transition(cfg, [], [next], .None, .None, 1, areas, true, 320)
+    a.plan_transition(cfg, [hidden], [next], .None, .None, 1, areas, false, 330)
+    assert !a.is_active()
+}
+
+test "glide retargets continuously then follows motion and clears on disable" {
+    let a = Animator.new()
+    let cfg = AnimationConfig.default_config()
+    cfg.curve = .Linear
+    let left = BorderTarget { window_id: 1, rect: Rect.new(0, 0, 400, 300), color: 1, width: 2, visible: true }
+    let right = BorderTarget { window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 3, visible: true }
+    a.plan_transition(cfg, [], [], .Some(left), .Some(right), 0, [], false, 0)
+    assert a.is_active()
+    let mid = right
+    mid.rect.x = 300
+    assert a.tick_frame(50, .Some(right)).border == .Some(mid)
+    a.plan_transition(cfg, [], [], .Some(right), .Some(left), 0, [], false, 50)
+    let back = left
+    back.rect.x = 300
+    assert a.tick_frame(50, .None).border == .Some(back)
+    assert a.tick_frame(150, .None).border == .Some(left)
+    assert !a.is_active()
+    a.animate_curve(1, right.rect, left.rect, 150, 100, .Linear)
+    let frame = a.tick_frame(200, .Some(left))
+    assert frame.windows[0].1 == back.rect && frame.border == .Some(back)
+    assert a.tick_frame(200, .Some(right)).border == .Some(right)
+    a.animate_border(right, left.rect, 200, 100, .Linear)
+    assert a.border_track.is_some()
+    cfg.enabled = false
+    let s = two_panes()
+    let p = s.plan()
+    a.plan_transition(cfg, [], p.placements, .Some(left), .Some(right), 0, [], true, 210)
+    assert !a.is_active() && a.tick_frame(220, .None).windows.is_empty()
+    a.animate_border(right, left.rect, 220, 100, .Linear)
+    a.animate_border(left, right.rect, 230, 0, .Linear)
+    assert !a.is_active()
+}

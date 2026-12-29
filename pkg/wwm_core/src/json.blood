@@ -30,6 +30,14 @@ pub fn WmEvent.json(e: WmEvent) -> str {
             w.field("workspace", workspace)
             w.field("layout", layout.name())
         }
+        .PausedChanged { paused } => {
+            w.field_str("event", "PausedChanged")
+            w.field_bool("paused", paused)
+        }
+        .AnimationChanged { enabled } => {
+            w.field_str("event", "AnimationChanged")
+            w.field_bool("enabled", enabled)
+        }
         .ModeChanged { mode } => {
             w.field_str("event", "ModeChanged")
             w.field("mode", mode)
@@ -61,6 +69,8 @@ pub fn WmState.json(s: WmState, query: str) -> str {
     w.begin_object()
     if query == "state" {
         w.field_str("mode", s.mode)
+        w.field_bool("paused", s.paused)
+        w.field_bool("animation_enabled", s.config.animation.enabled)
         w.field_str("workspace", s.workspaces[s.current].name)
         w.field_u64("focus", s.workspaces[s.current].focus())
     }
