@@ -375,6 +375,6 @@ pub fn AnimationConfig.default_config() -> AnimationConfig {
         window_move: true
         window_open: true
         workspace_switch: true
-        border_glide: true
+        border_glide: false
     }
 }
