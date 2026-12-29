@@ -333,6 +333,7 @@ pub enum Action {
 @derive(Eq, Show)
 pub enum WmEvent {
     WorkspaceFocused { workspace: str, monitor_id: u64 }
+    WindowTitleChanged { window_id: u64, title: str }
     WindowFocused { window_id: u64, title: str, exe_name: str, workspace: str }
     WindowManaged { window_id: u64, workspace: str }
     WindowUnmanaged { window_id: u64 }

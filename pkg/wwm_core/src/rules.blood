@@ -114,6 +114,7 @@ priv fn is_system_ignored_class(cls: str) -> bool {
         || cls == "ApplicationManager_ImmersiveShellWindow"
         || cls == "MultitaskingViewFrame"
         || cls == "TaskListThumbnailWnd"
+        || cls == "WwmStatusBar"
         || cls == "WwmBorderOverlay"
         || cls == "WwmMessageWindow"
         || cls == "PseudoConsoleWindow"

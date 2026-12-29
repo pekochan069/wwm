@@ -175,6 +175,11 @@ priv fn number(s: str, line: u64, low: i32, high: i32) -> i32 fails { ConfigErro
     n.to_i32()
 }
 
+priv fn color(v: str, line: u64) -> u32 fails { ConfigError } {
+    let .Some(value) = parse_color(string_value(v, line)?) else { fail invalid(line, "color $v") }
+    value
+}
+
 priv fn boolean(s: str, line: u64) -> bool fails { ConfigError } {
     if s == "true" { return true }
     if s == "false" { return false }
@@ -221,7 +226,7 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
                     c.keybinds.push(wwm_core.KeybindConfig { mode: "default", stroke: wwm_core.KeyStroke { mods: 0, vk: 0 }, action: .ExitMode })
                 }
                 _ => {
-                    let names: Vec<str> = ["[general]", "[gaps]", "[bar_padding]", "[border]", "[animation]", "[ipc]"]
+                    let names: Vec<str> = ["[general]", "[gaps]", "[bar_padding]", "[bar]", "[border]", "[animation]", "[ipc]"]
                     if !names.contains(section) || seen.contains(section) { fail invalid(line, section) }
                 }
             }
@@ -262,6 +267,33 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
             "[bar_padding].bottom" => c.bar_padding.bottom = number(v, line, 0, 10000)?
             "[bar_padding].left" => c.bar_padding.left = number(v, line, 0, 10000)?
             "[bar_padding].right" => c.bar_padding.right = number(v, line, 0, 10000)?
+            "[bar].enabled" => c.bar.enabled = boolean(v, line)?
+            "[bar].position" => {
+                let .Some(position) = wwm_core.BarPosition.parse(string_value(v, line)?) else { fail invalid(line, path) }
+                c.bar.position = position
+            }
+            "[bar].height" => c.bar.height = number(v, line, 18, 96)?
+            "[bar].font_family" => {
+                c.bar.font_family = string_value(v, line)?
+                if c.bar.font_family.trim().is_empty() { fail invalid(line, path) }
+            }
+            "[bar].font_size" => c.bar.font_size = number(v, line, 8, 32)?
+            "[bar].bg_color" => c.bar.bg_color = color(v, line)?
+            "[bar].fg_color" => c.bar.fg_color = color(v, line)?
+            "[bar].accent_color" => c.bar.accent_color = color(v, line)?
+            "[bar].muted_color" => c.bar.muted_color = color(v, line)?
+            "[bar].border_color" => c.bar.border_color = color(v, line)?
+            "[bar].urgent_color" => c.bar.urgent_color = color(v, line)?
+            "[bar].show_workspaces" => c.bar.show_workspaces = boolean(v, line)?
+            "[bar].show_layout" => c.bar.show_layout = boolean(v, line)?
+            "[bar].show_mode" => c.bar.show_mode = boolean(v, line)?
+            "[bar].show_paused" => c.bar.show_paused = boolean(v, line)?
+            "[bar].show_title" => c.bar.show_title = boolean(v, line)?
+            "[bar].show_cpu" => c.bar.show_cpu = boolean(v, line)?
+            "[bar].show_memory" => c.bar.show_memory = boolean(v, line)?
+            "[bar].show_battery" => c.bar.show_battery = boolean(v, line)?
+            "[bar].show_clock" => c.bar.show_clock = boolean(v, line)?
+            "[bar].show_date" => c.bar.show_date = boolean(v, line)?
             "[border].enabled" => c.border.enabled = boolean(v, line)?
             "[border].width" => c.border.width = number(v, line, 0, 10000)?
             "[border].active_color" => {

@@ -30,14 +30,16 @@ pub struct WmState {
     pub workspaces: Vec<Workspace>
     pub windows: Vec<Managed>
     pub current: u64
+    pub bar_active: bool
+    pub revision: u64
     pub paused: bool
     pub mode: str
     pub events: Vec<WmEvent>
 }
 
 pub fn WmState.new(move config: WmConfig) -> WmState {
-    let s = WmState { config, monitors: [], workspaces: [], windows: [], current: 0, paused: false, mode: "default", events: [] }
-    s.configure()
+    let s = WmState { config, monitors: [], workspaces: [], windows: [], current: 0, bar_active: false, revision: 1, paused: false, mode: "default", events: [] }
+    let _ = s.configure()
     s
 }
 
@@ -53,7 +55,8 @@ priv fn WmState.ensure(mut s: WmState, name: str, monitor: u64) -> u64 {
     s.workspaces.len() - 1
 }
 
-priv fn WmState.configure(mut s: WmState) {
+priv fn WmState.configure(mut s: WmState) -> bool {
+    let layout_changed = false
     for i in 0..s.config.workspaces.len() {
         let c = s.config.workspaces[i].clone()
         let m = if c.bind_monitor is .Some(b) { b.to_u64() } else { 0 }
@@ -61,12 +64,17 @@ priv fn WmState.configure(mut s: WmState) {
         s.workspaces[j].keep_alive = c.keep_alive
         if s.workspaces[j].bind_monitor != m { s.workspaces[j].home = "" }
         s.workspaces[j].bind_monitor = m
-        if c.layout is .Some(k) { s.workspaces[j].layout = k }
+        if c.layout is .Some(k) {
+            if s.workspaces[j].layout != k { layout_changed = true }
+            s.workspaces[j].layout = k
+        }
     }
     if s.workspaces.is_empty() { let _ = s.ensure("1", 0) }
+    layout_changed
 }
 
 pub fn WmState.reload(mut s: WmState, move config: WmConfig) -> ApplyPlan {
+    if s.config != config || s.mode != "default" { s.revision += 1 }
     for ws in mut s.workspaces {
         if ws.master_ratio == s.config.master_ratio_permille { ws.master_ratio = config.master_ratio_permille }
         if ws.layout == s.config.default_layout { ws.layout = config.default_layout }
@@ -74,7 +82,7 @@ pub fn WmState.reload(mut s: WmState, move config: WmConfig) -> ApplyPlan {
     let reclassify = s.config.rules != config.rules
     s.config = config
     s.mode = "default"
-    s.configure()
+    if s.configure() { s.revision += 1 }
     s.events.push(.ConfigReloaded)
     let monitors = s.monitors.clone()
     let p = s.on_monitors_changed(monitors)
@@ -119,7 +127,7 @@ pub fn WmState.on_monitors_changed(mut s: WmState, monitors: Vec<MonitorInfo>) -
             ws.resume_active = true
         }
     }
-    s.monitors = monitors.clone()
+    let previous = std.mem.replace(mut s.monitors, monitors.clone())
     for i in 1..s.monitors.len() {
         let j = i
         while j > 0 && before_monitor(s.monitors[j], s.monitors[j - 1]) {
@@ -130,6 +138,7 @@ pub fn WmState.on_monitors_changed(mut s: WmState, monitors: Vec<MonitorInfo>) -
             j -= 1
         }
     }
+    if previous != s.monitors { s.revision += 1 }
     for ws in mut s.workspaces {
         let bound = ws.bind_monitor
         if ws.home.is_empty() && bound < s.monitors.len() {
@@ -178,6 +187,7 @@ priv fn WmState.activate(mut s: WmState, j: u64) {
 }
 
 priv fn WmState.select(mut s: WmState, j: u64) {
+    if s.current != j || !s.workspaces[j].active { s.revision += 1 }
     s.activate(j)
     s.current = j
     // Empty transient workspaces discard local overrides when left. Keep
@@ -257,6 +267,7 @@ pub fn WmState.on_window_shown(mut s: WmState, info: WindowInfo) -> ApplyPlan {
     let i = s.windows.len()
     s.windows.push(Managed { info: info.clone(), ws: j, floating, saved, decision })
     s.attach(i, j)
+    s.revision += 1
     s.events.push(.WindowManaged { window_id: info.id, workspace: s.workspaces[j].name.clone() })
     s.plan()
 }
@@ -275,15 +286,25 @@ pub fn WmState.on_window_destroyed(mut s: WmState, id: u64) -> ApplyPlan {
         let j = s.windows[i].ws
         s.workspaces[j].detach(id)
         let _ = s.windows.try_remove(i)
+        s.revision += 1
         s.events.push(.WindowUnmanaged { window_id: id })
     }
     s.after_detach(focused)
+}
+
+pub fn WmState.on_window_title_changed(mut s: WmState, id: u64, title: str) {
+    let i = s.index(id)
+    if i == s.windows.len() || s.windows[i].info.title == title { return }
+    s.windows[i].info.title = title.clone()
+    s.events.push(.WindowTitleChanged { window_id: id, title: title.clone() })
+    s.revision += 1
 }
 
 pub fn WmState.on_window_focused(mut s: WmState, id: u64) -> ApplyPlan {
     let i = s.index(id)
     if i < s.windows.len() && !s.windows[i].info.is_minimized {
         let j = s.windows[i].ws
+        if s.workspaces[j].focus() != id { s.revision += 1 }
         if j != s.current { s.select(j) }
         if s.workspaces[j].fullscreen != id { s.workspaces[j].fullscreen = 0 }
         erase(mut s.workspaces[j].history, id)
@@ -297,7 +318,8 @@ pub fn WmState.on_window_focused(mut s: WmState, id: u64) -> ApplyPlan {
 pub fn WmState.on_window_minimized(mut s: WmState, id: u64) -> ApplyPlan {
     let focused = id != 0 && s.workspaces[s.current].focus() == id
     let i = s.index(id)
-    if i < s.windows.len() {
+    if i < s.windows.len() && !s.windows[i].info.is_minimized {
+        s.revision += 1
         let j = s.windows[i].ws
         s.workspaces[j].detach(id)
         s.windows[i].info.is_minimized = true
@@ -309,6 +331,7 @@ pub fn WmState.on_window_restored(mut s: WmState, info: WindowInfo) -> ApplyPlan
     let i = s.index(info.id)
     if i == s.windows.len() { return s.on_window_shown(info) }
     if s.windows[i].info.is_minimized {
+        s.revision += 1
         let j = s.windows[i].ws
         s.windows[i].info = info.clone()
         s.windows[i].floating = classify_window(info, s.config.rules).initial_state == .Floating || s.windows[i].floating
@@ -320,6 +343,7 @@ pub fn WmState.on_window_restored(mut s: WmState, info: WindowInfo) -> ApplyPlan
 pub fn WmState.on_window_moved_sized(mut s: WmState, info: WindowInfo) -> ApplyPlan {
     let i = s.index(info.id)
     if i == s.windows.len() || s.windows[i].info.is_minimized { return s.plan() }
+    if s.windows[i].info != info { s.revision += 1 }
     s.windows[i].info = info.clone()
     let x = info.rect.center_x()
     let y = info.rect.center_y()
@@ -364,20 +388,43 @@ pub fn WmState.reconcile(mut s: WmState, snapshot: Vec<WindowInfo>) -> ApplyPlan
     for info in snapshot {
         let i = s.index(info.id)
         if i == s.windows.len() { let _ = s.on_window_shown(info) }
-        else if info.is_minimized { let _ = s.on_window_minimized(info.id) }
         else {
-            if s.windows[i].info.is_minimized { let _ = s.on_window_restored(info) }
-            s.windows[i].info = info.clone()
+            if info.is_minimized { let _ = s.on_window_minimized(info.id) }
+            else if s.windows[i].info.is_minimized { let _ = s.on_window_restored(info) }
+            if s.windows[i].info != info {
+                if s.windows[i].info.title != info.title { s.on_window_title_changed(info.id, info.title) }
+                else { s.revision += 1 }
+                s.windows[i].info = info.clone()
+            }
         }
     }
     s.plan()
+}
+
+pub fn WmState.set_bar_active(mut s: WmState, active: bool) -> ApplyPlan {
+    if s.bar_active == active { return ApplyPlan.empty() }
+    s.bar_active = active
+    s.revision += 1
+    s.plan()
+}
+
+pub fn WmState.effective_bar_padding(s: WmState) -> Insets {
+    let padding = s.config.bar_padding
+    if s.bar_active {
+        match s.config.bar.position {
+            .Top => padding.top += s.config.bar.height
+            .Bottom => padding.bottom += s.config.bar.height
+        }
+    }
+    padding
 }
 
 priv fn WmState.tiles(mut s: WmState, j: u64) -> Vec<Tile> {
     let m = s.workspaces[j].monitor
     let kind = s.workspaces[j].layout
     let ratio = s.workspaces[j].master_ratio
-    s.workspaces[j].tree.layout_with_ratio(s.monitors[m].work_area, s.monitors[m].dpi, kind, s.config, ratio)
+    let padding = s.effective_bar_padding()
+    s.workspaces[j].tree.layout_with_padding(s.monitors[m].work_area, s.monitors[m].dpi, kind, s.config, ratio, padding)
 }
 
 priv fn Managed.saved_rect(w: Managed, area: Rect) -> Rect {
@@ -429,11 +476,13 @@ priv fn WmState.transfer(mut s: WmState, id: u64, dest: u64) {
     let i = s.index(id)
     if i == s.windows.len() { return }
     let src = s.windows[i].ws
+    if src != dest || s.workspaces[src].fullscreen == id { s.revision += 1 }
     s.workspaces[src].detach(id)
     s.attach(i, dest)
 }
 
 priv fn WmState.set_mode(mut s: WmState, mode: str) {
+    if s.mode != mode { s.revision += 1 }
     s.mode = mode.clone()
     s.events.push(.ModeChanged { mode: mode.clone() })
 }
@@ -493,6 +542,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
     let j = s.current
     let id = s.workspaces[j].focus()
     let m = s.workspaces[j].monitor
+    let count = s.workspaces.len()
     let old = s.workspaces[j].layout
     match action {
         .ToggleAnimation => s.set_animation_enabled(!s.config.animation.enabled)
@@ -544,11 +594,13 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
             } else { s.workspaces[j].tree.resize(id, dir, delta_px) }
         }
         .ToggleFullscreen => {
+            if id != 0 { s.revision += 1 }
             s.workspaces[j].fullscreen = if s.workspaces[j].fullscreen == id { 0 } else { id }
         }
         .ToggleFloating => {
             let i = s.index(id)
             if i < s.windows.len() {
+                s.revision += 1
                 s.windows[i].floating = !s.windows[i].floating
                 s.transfer(id, j)
             }
@@ -565,6 +617,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
         .MoveWorkspaceToMonitor(d) => {
             if s.adjacent_workspace(d) is .Some(other) {
                 let dest = s.workspaces[other].monitor
+                s.revision += 1
                 s.workspaces[other].monitor = m
                 s.workspaces[other].home = s.monitors[m].name.clone()
                 s.workspaces[j].monitor = dest
@@ -586,7 +639,9 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
             else if s.adjacent_workspace(d) is .Some(dest) { s.transfer(id, dest) }
         }
     }
+    if count != s.workspaces.len() { s.revision += 1 }
     if old != s.workspaces[j].layout {
+        s.revision += 1
         s.events.push(.LayoutChanged { workspace: s.workspaces[j].name.clone(), layout: s.workspaces[j].layout })
     }
     let next = s.workspaces[s.current].focus()
@@ -606,12 +661,14 @@ pub fn WmState.drain_events(mut s: WmState) -> Vec<WmEvent> {
 
 pub fn WmState.set_animation_enabled(mut s: WmState, enabled: bool) {
     if s.config.animation.enabled == enabled { return }
+    s.revision += 1
     s.config.animation.enabled = enabled
     s.events.push(.AnimationChanged { enabled })
 }
 
 pub fn WmState.set_paused(mut s: WmState, paused: bool) {
     if s.paused == paused { return }
+    s.revision += 1
     s.paused = paused
     if paused { s.mode = "default" }
     s.events.push(.PausedChanged { paused })

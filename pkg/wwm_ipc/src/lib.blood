@@ -11,15 +11,20 @@ pub fn request_line(command: str) -> str {
 pub struct Reply {
     pub body: str
     pub subscribe: bool
+    pub bar: bool
     pub action: Option<wwm_core.Action>
 }
 
 pub fn route(s: wwm_core.WmState, line: str) -> Reply {
-    let r = Reply { body: "{\"error\":\"invalid request\"}", subscribe: false, action: .None }
+    let r = Reply { body: "{\"error\":\"invalid request\"}", subscribe: false, bar: false, action: .None }
     let req: Request = std.json.decode(line) catch { std.json.Bad { .. } => return r }
     let cmd = req.command.trim()
     if cmd == "ping" { r.body = "{\"pong\":true}" }
-    else if cmd == "subscribe" { r.subscribe = true; r.body = s.json("state") }
+    else if cmd == "subscribe" || cmd == "subscribe bar" {
+        r.subscribe = true
+        r.bar = cmd == "subscribe bar"
+        r.body = s.json("state")
+    }
     else if cmd == "query" { r.body = s.json("state") }
     else if cmd.starts_with("query ") {
         let name = cmd[6..cmd.len()].trim()
@@ -48,12 +53,15 @@ priv struct Peer {
     input: std.bytes.Bytes
     output: std.bytes.Bytes
     sent: u64
+    bar: bool
+    bar_revision: u64
     subscribed: bool
     answered: bool
     idle: u32
 }
 
 pub struct Server {
+    priv bar_revision: u64
     priv listener: i32
     priv peers: Vec<Peer>
 }
@@ -62,7 +70,7 @@ pub fn Server.open(port: u16) -> Server needs { std.sys.Net } fails { std.sys.Io
     let fd = std.sys.Net.listen(address(port), std.sys.ListenOptions { reuse_addr: false })?
     errdefer std.sys.Net.close_quiet(move fd)
     std.sys.Net.set_nonblocking(fd, true)?
-    Server { listener: std.os.into_raw(move fd), peers: [] }
+    Server { bar_revision: 0, listener: std.os.into_raw(move fd), peers: [] }
 }
 
 pub fn Server.close(mut server: Server) needs { std.sys.Net } {
@@ -93,6 +101,8 @@ priv fn Peer.step(mut p: Peer, s: wwm_core.WmState, mut actions: Vec<wwm_core.Ac
                     p.output.push_byte(10)
                     p.answered = true
                     p.subscribed = reply.subscribe
+                    p.bar = reply.bar
+                    p.bar_revision = s.revision
                     if reply.action is .Some(a) { actions.push(a.clone()) }
                     break
                 }
@@ -124,7 +134,7 @@ pub fn Server.poll(mut server: Server, s: wwm_core.WmState) -> Vec<wwm_core.Acti
         let incoming = try { std.os.into_raw(std.sys.Net.accept_nonblocking(listener)?) }
         if incoming is .Ok(fd) {
             server.peers.push(Peer { raw: fd, input: std.bytes.Bytes.new(),
-                output: std.bytes.Bytes.new(), sent: 0, subscribed: false, answered: false, idle: 0 })
+                output: std.bytes.Bytes.new(), sent: 0, bar: false, bar_revision: 0, subscribed: false, answered: false, idle: 0 })
         }
     }
     let i: u64 = 0
@@ -138,11 +148,31 @@ pub fn Server.poll(mut server: Server, s: wwm_core.WmState) -> Vec<wwm_core.Acti
     actions
 }
 
+pub fn Server.has_bar_peers(server: Server) -> bool {
+    for p in server.peers { if p.bar { return true } }
+    false
+}
+
+pub fn Server.sync_bar(mut server: Server, s: wwm_core.WmState) {
+    if s.revision == server.bar_revision { return }
+    server.bar_revision = s.revision
+    if !server.has_bar_peers() { return }
+    let snapshot = s.json("state")
+    for p in mut server.peers {
+        // The initial subscription reply already carries its current revision.
+        if p.bar && p.bar_revision != s.revision && p.output.len() <= 1048576 {
+            p.output.push_str(snapshot)
+            p.output.push_byte(10)
+            p.bar_revision = s.revision
+        }
+    }
+}
+
 pub fn Server.publish(mut server: Server, events: Vec<wwm_core.WmEvent>) {
     for e in events {
         let line = e.json()
         for p in mut server.peers {
-            if p.subscribed && p.output.len() <= 1048576 {
+            if p.subscribed && !p.bar && p.output.len() <= 1048576 {
                 p.output.push_str(line)
                 p.output.push_byte(10)
             }
@@ -163,7 +193,7 @@ pub fn client(port: u16, command: str) -> u8 needs { std.sys.Net, std.sys.Stdio 
                 let line = std.text.from_utf8_slice(bytes[offset..i+1]) catch { std.Malformed { .. } => return 2 }
                 std.sys.Stdio.write_out(line)?
                 if line.starts_with("{\"error\"") { return 2 }
-                if command != "subscribe" { return 0 }
+                if command != "subscribe" && command != "subscribe bar" { return 0 }
                 offset = i + 1
             }
         }
@@ -179,4 +209,96 @@ pub fn Server.port(server: Server) -> u16 needs { std.sys.Net } fails { std.sys.
     let fd = std.os.from_raw(server.listener)
     defer { let _ = std.os.into_raw(move fd) }
     std.sys.Net.local_port(fd)?
+}
+
+pub struct BarStream {
+    priv raw: i32
+    priv request: std.bytes.Bytes
+    priv sent: u64
+    priv input: std.bytes.Bytes
+}
+
+priv fn connect_timeout() -> std.os.Timespec {
+    std.os.Timespec { sec: 0, nsec: 200000000 }
+}
+
+priv fn connect_nonblocking(port: u16) -> i32 needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(address(port), .Some(connect_timeout()))?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    std.os.into_raw(move fd)
+}
+
+pub fn BarStream.open(port: u16) -> BarStream needs { std.sys.Net } fails { std.sys.IoError } {
+    let raw = connect_nonblocking(port)?
+    let request = std.bytes.Bytes.new()
+    request.push_str(request_line("subscribe bar"))
+    let stream = BarStream { raw, request, sent: 0, input: std.bytes.Bytes.new() }
+    errdefer stream.close()
+    let _ = stream.flush() catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => false
+        e => fail e
+    }
+    stream
+}
+
+pub fn BarStream.is_connected(stream: BarStream) -> bool { stream.raw >= 0 }
+
+pub fn BarStream.close(mut stream: BarStream) needs { std.sys.Net } {
+    if stream.raw >= 0 { std.sys.Net.close_quiet(std.os.from_raw(stream.raw)) }
+    stream.raw = -1
+}
+
+priv fn BarStream.flush(mut stream: BarStream) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    if stream.sent == stream.request.len() { return true }
+    let fd = std.os.from_raw(stream.raw)
+    defer { let _ = std.os.into_raw(move fd) }
+    let written = std.sys.Net.send_from(fd, stream.request, stream.sent)?
+    stream.sent += written
+    stream.sent == stream.request.len()
+}
+
+priv fn BarStream.read_line(mut stream: BarStream) -> Option<str> needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+    if !stream.flush()? { return .None }
+    let start: u64 = 0
+    for pass in 0..2 {
+        let bytes = stream.input.view_of()
+        for i in start..bytes.len() {
+            if bytes[i] == 10 {
+                let line = std.text.from_utf8_slice(bytes[0..i])?
+                let rest = std.bytes.Bytes.new()
+                rest.push_bytes(bytes[i+1..bytes.len()])
+                stream.input = rest
+                return .Some(line)
+            }
+        }
+        if bytes.len() > 1048576 { stream.close(); return .None }
+        if pass == 1 { break }
+        start = bytes.len()
+        let fd = std.os.from_raw(stream.raw)
+        defer { let _ = std.os.into_raw(move fd) }
+        if std.sys.Net.recv_upto(fd, mut stream.input, 65536)? == 0 { stream.close(); return .None }
+    }
+    .None
+}
+
+pub fn BarStream.poll_line(mut stream: BarStream) -> Option<str> needs { std.sys.Net } {
+    if stream.raw < 0 { return .None }
+    stream.read_line() catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => .None
+        std.sys.IoError { .. } => { stream.close(); .None }
+        std.Malformed { .. } => { stream.close(); .None }
+    }
+}
+
+/// Sends a complete IPC command without waiting for a reply.
+pub fn dispatch_once(port: u16, command: str) -> bool needs { std.sys.Net } {
+    let fd = std.sys.Net.connect(address(port), .Some(connect_timeout())) catch {
+        std.sys.IoError { .. } => return false
+    }
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, std.bytes.of_str(request_line(command))) catch {
+        std.sys.IoError { .. } => return false
+    }
+    true
 }

@@ -90,3 +90,25 @@ test "animation and pause actions" {
     assert parse_action("resume") == .Some(.SetPause(false))
     assert parse_action("animation maybe").is_none()
 }
+
+test "bar contract default settings are explicit and match core" {
+    let text = default_toml()
+    assert text.contains("[bar]\n")
+    assert parse(text)?.bar == wwm_core.BarConfig.default_config()
+}
+
+test "bar contract validates custom settings at their source line" {
+    let b = parse("[bar]\nenabled=false\nposition='bottom'\nheight=96\nfont_family='Consolas'\nfont_size=8\nbg_color='#123456'\nshow_clock=false")?.bar
+    assert !b.enabled && !b.show_clock && b.show_date
+    assert b.position == .Bottom && b.height == 96
+    assert b.font_family == "Consolas" && b.font_size == 8
+    assert b.bg_color == 0x123456
+    for bad in ["height=17", "height=97", "font_size=7", "font_size=33", "position='left'",
+        "accent_color='#GG0000'", "show_cpu=1", "font_family=''"] {
+        let n = try {
+            let _ = parse("[bar]\n# comment\n$bad")?
+            0
+        } catch { ConfigError { line, .. } => line }
+        assert n == 3
+    }
+}
