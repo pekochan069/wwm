@@ -86,7 +86,7 @@ pub fn Tree.flip(mut t: Tree, id: u64, target: FlipTarget) -> bool {
         if id == 0 || i == t.nodes.len() { return false }
         while i > 0 {
             split = t.parent(i)
-            if target == .Parent || (target == .Horizontal) == (t.nodes[split].axis == .Horizontal) { break }
+            if target == .Parent || target == .Axis(t.nodes[split].axis) { break }
             if split == 0 { return false }
             i = split
         }

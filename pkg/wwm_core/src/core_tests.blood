@@ -44,24 +44,35 @@ test "flip selects the nearest split or the root independently of focus" {
     let c = WmConfig.default_config()
     let area = Rect.new(0, 0, 1024, 824)
     for id in 1..=3 {
-        assert t.flip(id, .Horizontal)
+        assert t.flip(id, .Axis(.Horizontal))
         let right = t.layout(area, 96, .Tree, c)
         assert right[0].id == 2 && right[1].id == 1 && right[2].id == 3
         assert right[1].rect.x == right[2].rect.x && right[0].rect.x < right[1].rect.x
         assert t.flip(0, .Root)
         if id == 2 {
-            assert !t.flip(id, .Vertical)
+            assert !t.flip(id, .Axis(.Vertical))
         } else {
-            assert t.flip(id, .Vertical)
+            assert t.flip(id, .Axis(.Vertical))
             let left = t.layout(area, 96, .Tree, c)
             assert left[0].id == 3 && left[1].id == 1 && left[2].id == 2
             assert t.flip(id, .Parent)
         }
         assert t.layout(area, 96, .Tree, c)[0].id == 1
     }
-    assert !t.flip(0, .Parent) && !t.flip(99, .Horizontal)
+    assert !t.flip(0, .Parent) && !t.flip(99, .Axis(.Horizontal))
     assert t.flip(99, .Root)
     assert t.layout(area, 96, .Tree, c)[0].id == 2
+}
+
+test "flip swaps only the inner of two horizontal splits" {
+    let t = Tree.new()
+    t.insert(1, 0, false)
+    t.insert(3, 1, false)
+    t.insert(2, 1, false)
+    assert t.flip(1, .Axis(.Horizontal))
+    let tiles = t.layout(Rect.new(0, 0, 1024, 824), 96, .Tree, WmConfig.default_config())
+    assert tiles[0].id == 2 && tiles[1].id == 1 && tiles[2].id == 3
+    assert tiles[0].rect.x < tiles[1].rect.x && tiles[1].rect.x < tiles[2].rect.x
 }
 
 test "flip keeps unequal subtree sizes and restores exact geometry twice" {
@@ -72,14 +83,14 @@ test "flip keeps unequal subtree sizes and restores exact geometry twice" {
     t.resize(1, .Right, 100)
     t.resize(1, .Down, 80)
     let before = t.layout(area, 96, .Tree, c)
-    assert t.flip(1, .Horizontal)
+    assert t.flip(1, .Axis(.Horizontal))
     assert t.nodes[0].ratio == 400
-    assert t.flip(1, .Vertical)
+    assert t.flip(1, .Axis(.Vertical))
     let after = t.layout(area, 96, .Tree, c)
     assert after[0].rect == Rect.new(8, 8, 400, 808)
     assert after[1].rect == Rect.new(416, 8, 600, 320)
     assert after[2].rect == Rect.new(416, 336, 600, 480)
-    assert t.flip(1, .Vertical) && t.flip(1, .Horizontal)
+    assert t.flip(1, .Axis(.Vertical)) && t.flip(1, .Axis(.Horizontal))
     assert t.nodes[0].ratio == 600
     assert t.layout(area, 96, .Tree, c) == before
 }
@@ -319,7 +330,7 @@ test "dispatch flip moves a tiled group and its focus border only in tree layout
     let _ = s.on_window_focused(1)
     let _ = s.dispatch_action(.SetSplitAxis(.Vertical))
     let before = s.on_window_shown(WindowInfo.default_normal(3, "C", "app", 1))
-    let p = s.dispatch_action(.Flip(.Horizontal))
+    let p = s.dispatch_action(.Flip(.Axis(.Horizontal)))
     assert p.placements[1].visible_rect.x == 8
     assert p.placements[0].visible_rect.x == before.placements[1].visible_rect.x
     assert p.placements[2].visible_rect.x == p.placements[0].visible_rect.x
@@ -334,7 +345,7 @@ test "dispatch flip moves a tiled group and its focus border only in tree layout
     }
     let floating = s.dispatch_action(.ToggleFloating)
     assert s.workspaces[s.current].focus() == 3
-    assert s.dispatch_action(.Flip(.Horizontal)).placements == floating.placements
+    assert s.dispatch_action(.Flip(.Axis(.Horizontal))).placements == floating.placements
     assert s.dispatch_action(.Flip(.Root)).placements == floating.placements
     let empty = WmState.new(WmConfig.default_config())
     let _ = empty.on_monitors_changed([monitor(1, 0, 96)])

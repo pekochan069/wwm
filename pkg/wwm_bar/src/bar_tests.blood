@@ -122,6 +122,7 @@ test "monitor local workspace badges focus titles fullscreen and widget switches
     assert live[1].segments[3].kind == .Layout
     assert live[1].segments[4].zone == .Center && live[1].segments[4].kind == .Title
     snap.mode = "resize"
+    snap.paused = true
     c.show_workspaces = false
     c.show_layout = false
     c.show_mode = false

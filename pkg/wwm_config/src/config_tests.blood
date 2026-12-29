@@ -4,10 +4,10 @@ test "flip actions accept only one optional split target" {
     assert parse_action("flip") == .Some(.Flip(.Parent))
     assert parse_action("flip parent") == .Some(.Flip(.Parent))
     assert parse_action("flip  root") == .Some(.Flip(.Root))
-    assert parse_action("flip horizontal") == .Some(.Flip(.Horizontal))
-    assert parse_action("flip\th") == .Some(.Flip(.Horizontal))
-    assert parse_action(" flip\t vertical ") == .Some(.Flip(.Vertical))
-    assert parse_action("flip v") == .Some(.Flip(.Vertical))
+    assert parse_action("flip horizontal") == .Some(.Flip(.Axis(.Horizontal)))
+    assert parse_action("flip\th") == .Some(.Flip(.Axis(.Horizontal)))
+    assert parse_action(" flip\t vertical ") == .Some(.Flip(.Axis(.Vertical)))
+    assert parse_action("flip v") == .Some(.Flip(.Axis(.Vertical)))
     assert parse_action("flip diagonal").is_none()
     assert parse_action("flip horizontal extra").is_none()
 }
@@ -15,10 +15,10 @@ test "flip actions accept only one optional split target" {
 test "flip shortcuts match the starter and example" {
     let defaults = wwm_core.WmConfig.default_config()
     assert defaults.keybinds.contains(wwm_core.KeybindConfig {
-        mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0x58 }, action: .Flip(.Horizontal)
+        mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0x58 }, action: .Flip(.Axis(.Horizontal))
     })
     assert defaults.keybinds.contains(wwm_core.KeybindConfig {
-        mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0x59 }, action: .Flip(.Vertical)
+        mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0x59 }, action: .Flip(.Axis(.Vertical))
     })
     provide { std.sys.Host } {
         let example = std.sys.Fs.read_text("wwm.example.toml")?
