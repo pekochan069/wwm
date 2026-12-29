@@ -121,6 +121,14 @@ pub fn Direction.name(d: Direction) -> str {
 }
 
 @derive(Copy, Eq, Show)
+pub enum FlipTarget {
+    Parent
+    Root
+    Horizontal
+    Vertical
+}
+
+@derive(Copy, Eq, Show)
 pub enum SplitAxis {
     Horizontal
     Vertical

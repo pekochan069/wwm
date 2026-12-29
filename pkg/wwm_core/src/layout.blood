@@ -67,13 +67,35 @@ pub fn Tree.remove(mut t: Tree, id: u64) {
     let replacement = t.nodes[sibling]
     t.nodes[j] = replacement
     // Compact in descending order, correcting both child references.
-    for slot in [p.b, p.a] {
+    let hi = std.num.max(p.a, p.b)
+    let lo = std.num.min(p.a, p.b)
+    for slot in [hi, lo] {
         let _ = t.nodes.try_remove(slot)
         for k in 0..t.nodes.len() {
             if t.nodes[k].a > slot { t.nodes[k].a -= 1 }
             if t.nodes[k].b > slot { t.nodes[k].b -= 1 }
         }
     }
+}
+
+pub fn Tree.flip(mut t: Tree, id: u64, target: FlipTarget) -> bool {
+    if t.nodes.len() <= 1 || t.nodes[0].id != 0 { return false }
+    let split: u64 = 0
+    if target != .Root {
+        let i = t.index(id)
+        if id == 0 || i == t.nodes.len() { return false }
+        while i > 0 {
+            split = t.parent(i)
+            if target == .Parent || (target == .Horizontal) == (t.nodes[split].axis == .Horizontal) { break }
+            if split == 0 { return false }
+            i = split
+        }
+    }
+    let p = t.nodes[split]
+    t.nodes[split].a = p.b
+    t.nodes[split].b = p.a
+    t.nodes[split].ratio = 1000 - p.ratio
+    true
 }
 
 pub fn Tree.swap(mut t: Tree, a: u64, b: u64) {

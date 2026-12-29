@@ -30,6 +30,60 @@ test "tree clamps, balances, swaps and compacts nested splits" {
     assert t.nodes.is_empty()
 }
 
+priv fn stacked_left() -> Tree {
+    let t = Tree.new()
+    t.insert(1, 0, false)
+    t.insert(2, 1, false)
+    t.pending = .Some(.Vertical)
+    t.insert(3, 1, false)
+    t
+}
+
+test "flip selects the nearest split or the root independently of focus" {
+    let t = stacked_left()
+    let c = WmConfig.default_config()
+    let area = Rect.new(0, 0, 1024, 824)
+    for id in 1..=3 {
+        assert t.flip(id, .Horizontal)
+        let right = t.layout(area, 96, .Tree, c)
+        assert right[0].id == 2 && right[1].id == 1 && right[2].id == 3
+        assert right[1].rect.x == right[2].rect.x && right[0].rect.x < right[1].rect.x
+        assert t.flip(0, .Root)
+        if id == 2 {
+            assert !t.flip(id, .Vertical)
+        } else {
+            assert t.flip(id, .Vertical)
+            let left = t.layout(area, 96, .Tree, c)
+            assert left[0].id == 3 && left[1].id == 1 && left[2].id == 2
+            assert t.flip(id, .Parent)
+        }
+        assert t.layout(area, 96, .Tree, c)[0].id == 1
+    }
+    assert !t.flip(0, .Parent) && !t.flip(99, .Horizontal)
+    assert t.flip(99, .Root)
+    assert t.layout(area, 96, .Tree, c)[0].id == 2
+}
+
+test "flip keeps unequal subtree sizes and restores exact geometry twice" {
+    let t = stacked_left()
+    let c = WmConfig.default_config()
+    let area = Rect.new(0, 0, 1024, 824)
+    let _ = t.layout(area, 96, .Tree, c)
+    t.resize(1, .Right, 100)
+    t.resize(1, .Down, 80)
+    let before = t.layout(area, 96, .Tree, c)
+    assert t.flip(1, .Horizontal)
+    assert t.nodes[0].ratio == 400
+    assert t.flip(1, .Vertical)
+    let after = t.layout(area, 96, .Tree, c)
+    assert after[0].rect == Rect.new(8, 8, 400, 808)
+    assert after[1].rect == Rect.new(416, 8, 600, 320)
+    assert after[2].rect == Rect.new(416, 336, 600, 480)
+    assert t.flip(1, .Vertical) && t.flip(1, .Horizontal)
+    assert t.nodes[0].ratio == 600
+    assert t.layout(area, 96, .Tree, c) == before
+}
+
 test "five layouts conserve pixels at 150 percent" {
     let t = Tree.new()
     let c = WmConfig.default_config()
@@ -180,6 +234,32 @@ test "hot reload reclassifies matching hidden windows in place" {
     assert s.windows[0].floating
     assert !p.placements[0].visible
     assert s.workspaces[s.windows[0].ws].name == "2"
+}
+
+test "flipped parents compact without losing reachable leaves" (seed: u64) {
+    let t = stacked_left()
+    let c = WmConfig.default_config()
+    let ids: Vec<u64> = [1, 2, 3]
+    for i in 4..=18 {
+        t.insert(i, ids[seed % ids.len()], false)
+        ids.push(i)
+    }
+    while ids.len() > 1 {
+        let pos = if ids.len() == 18 { 17 } else { seed % ids.len() }
+        let id = ids[pos]
+        assert t.flip(id, .Parent)
+        t.remove(id)
+        let _ = ids.try_remove(pos)
+        assert t.nodes.len() == 2 * ids.len() - 1
+        let tiles = t.layout(Rect.new(0, 0, 1920, 1080), 96, .Tree, c)
+        let remaining: Vec<u64> = []
+        for tile in tiles { remaining.push(tile.id) }
+        assert remaining.len() == ids.len()
+        for expected in ids { assert remaining.contains(expected) }
+    }
+    assert !t.flip(ids[0], .Root)
+    t.remove(ids[0])
+    assert t.nodes.is_empty()
 }
 
 test "repeated nonsequential removal preserves reachable leaves" (seed: u64) {
