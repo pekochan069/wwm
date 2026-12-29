@@ -61,7 +61,6 @@ priv struct RawMetrics {
     priv battery: u32
     priv has_battery: u32
     priv charging: u32
-    priv year: u32
     priv month: u32
     priv day: u32
     priv hour: u32
@@ -80,7 +79,6 @@ priv extern service BarWin32Ffi {
     fn init_dpi() -> i32 = "wwm_bar_win32_init_dpi"
     fn hide_console() = "wwm_bar_win32_hide_console"
     fn exe_dir(mut out: [u8]) -> i32 = "wwm_bar_win32_exe_dir"
-    fn full_path(path: [u8], mut out: [u8]) -> i32 = "wwm_bar_win32_full_path"
     fn start(parent_pid: u32) -> i32 = "wwm_bar_win32_start"
     fn parent_alive() -> i32 = "wwm_bar_win32_parent_alive"
     fn shutdown() = "wwm_bar_win32_shutdown"
@@ -115,7 +113,6 @@ pub service BarWin32 default BarWin32.Live {
     fn init_dpi() -> bool
     fn hide_console()
     fn exe_dir() -> str
-    fn full_path(path: str) -> str
     fn start(parent_pid: u32) -> bool
     fn parent_alive() -> bool
     fn shutdown()
@@ -132,12 +129,6 @@ pub layer BarWin32.Live: BarWin32 needs { BarWin32Ffi } {
     fn exe_dir() -> str {
         let bytes = std.bytes.Bytes.zeroed(98304)
         let n = BarWin32Ffi.exe_dir(mut bytes.slice_mut(0, 98304))
-        bytes.truncate(n.to_u64())
-        bytes.to_str() ?? ""
-    }
-    fn full_path(path: str) -> str {
-        let bytes = std.bytes.Bytes.zeroed(98304)
-        let n = BarWin32Ffi.full_path(std.bytes.of_str(path), mut bytes.slice_mut(0, 98304))
         bytes.truncate(n.to_u64())
         bytes.to_str() ?? ""
     }
@@ -170,14 +161,14 @@ pub layer BarWin32.Live: BarWin32 needs { BarWin32Ffi } {
         result
     }
     fn poll_metrics() -> wwm_bar.SystemMetrics {
-        let buf: Vec<RawMetrics> = [RawMetrics { cpu: 0, mem: 0, battery: 0, has_battery: 0, charging: 0, year: 0, month: 0, day: 0, hour: 0, minute: 0 }]
+        let buf: Vec<RawMetrics> = [RawMetrics { cpu: 0, mem: 0, battery: 0, has_battery: 0, charging: 0, month: 0, day: 0, hour: 0, minute: 0 }]
         BarWin32Ffi.metrics(mut buf.items.slice_mut(0, 1))
         let r = buf[0]
         wwm_bar.SystemMetrics {
             cpu_pct: r.cpu, mem_pct: r.mem
             battery_pct: if r.has_battery != 0 { .Some(r.battery) } else { .None }
             battery_charging: r.charging != 0
-            year: r.year, month: r.month, day: r.day, hour: r.hour, minute: r.minute
+            month: r.month, day: r.day, hour: r.hour, minute: r.minute
         }
     }
     fn sync(bars: Vec<wwm_bar.MonitorBar>, config: wwm_core.BarConfig) {

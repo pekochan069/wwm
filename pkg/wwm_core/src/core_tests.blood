@@ -796,3 +796,32 @@ test "bar contract revisions track mutations and ignore repeat notifications" {
     let _ = s.reload(move config)
     assert s.revision > rev
 }
+
+test "same workspace focus switch updates the bar revision and snapshot" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let _ = s.on_window_shown(WindowInfo.default_normal(7, "one", "app", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(8, "two", "app", 1))
+    assert std.json.Cursor.new(s.json("state")).field("focus")?.as_u64()? == 8
+    let before = s.revision
+    let _ = s.on_window_focused(7)
+    assert s.revision > before
+    assert std.json.Cursor.new(s.json("state")).field("focus")?.as_u64()? == 7
+}
+
+test "cycle layout on another monitor preserves current workspace and focus" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    let _ = s.on_window_shown(WindowInfo.default_normal(7, "one", "app", 1))
+    assert s.current == 0 && s.workspaces[0].name == "1"
+    assert s.workspaces[5].name == "6" && s.workspaces[5].monitor == 1
+    let first = s.workspaces[0].layout
+    let next = s.workspaces[5].layout.next()
+    let _ = s.drain_events()
+    let before = s.revision
+    let plan = s.dispatch_action(.CycleLayoutWorkspace("6"))
+    assert s.workspaces[5].layout == next
+    assert s.current == 0 && s.workspaces[0].layout == first && plan.focus_window.is_none()
+    assert s.revision == before + 1
+    assert s.drain_events() == [.LayoutChanged { workspace: "6", layout: next }]
+}

@@ -531,6 +531,13 @@ priv fn WmState.focus_target(mut s: WmState, j: u64, id: u64, d: Direction) -> O
     find_neighbor(tiles, id, d)
 }
 
+priv fn WmState.set_layout(mut s: WmState, i: u64, layout: LayoutKind) {
+    if s.workspaces[i].layout == layout { return }
+    s.workspaces[i].layout = layout
+    s.revision += 1
+    s.events.push(.LayoutChanged { workspace: s.workspaces[i].name.clone(), layout })
+}
+
 pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
     let p = ApplyPlan.empty()
     if s.paused || s.monitors.is_empty() {
@@ -568,8 +575,17 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
             s.workspaces[j].tree.balance()
             s.workspaces[j].master_ratio = s.config.master_ratio_permille
         }
-        .SetLayout(k) => s.workspaces[j].layout = k
-        .CycleLayout => s.workspaces[j].layout = old.next()
+        .SetLayout(k) => s.set_layout(j, k)
+        .CycleLayout => s.set_layout(j, old.next())
+        .CycleLayoutWorkspace(name) => {
+            for k in 0..s.workspaces.len() {
+                if s.workspaces[k].name == name {
+                    let next = s.workspaces[k].layout.next()
+                    s.set_layout(k, next)
+                    break
+                }
+            }
+        }
         .SetSplitAxis(axis) => s.workspaces[j].tree.pending = .Some(axis)
         .ToggleSplitAxis => {
             let axis: SplitAxis = .Horizontal
@@ -640,10 +656,6 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
         }
     }
     if count != s.workspaces.len() { s.revision += 1 }
-    if old != s.workspaces[j].layout {
-        s.revision += 1
-        s.events.push(.LayoutChanged { workspace: s.workspaces[j].name.clone(), layout: s.workspaces[j].layout })
-    }
     let next = s.workspaces[s.current].focus()
     let layout = s.plan()
     layout.quit_requested = p.quit_requested

@@ -1,15 +1,5 @@
 namespace wwm_bar
 
-@derive(Eq, Show)
-pub struct BarMonitor {
-    pub id: u64
-    pub name: str
-    pub dpi: u32
-    pub is_primary: bool
-    pub bounds: wwm_core.Rect
-    pub work_area: wwm_core.Rect
-}
-
 @derive(Eq, Show, std.Json)
 pub struct BarWorkspace {
     pub name: str
@@ -39,7 +29,7 @@ pub struct BarSnapshot {
     pub focus: u64
     pub bar_active: bool
     pub bar_config: Option<wwm_core.BarConfig>
-    pub monitors: Vec<BarMonitor>
+    pub monitors: Vec<wwm_core.MonitorInfo>
     pub workspaces: Vec<BarWorkspace>
     pub windows: Vec<BarWindow>
 }
@@ -49,10 +39,14 @@ priv fn rect(c: std.json.Cursor) -> wwm_core.Rect fails { std.json.Bad } {
         c.field("width")?.decode()?, c.field("height")?.decode()?)
 }
 
-priv fn config(c: std.json.Cursor) -> wwm_core.BarConfig fails { std.json.Bad } {
-    wwm_core.BarConfig {
+@derive(Copy)
+priv struct InvalidSnapshot {}
+
+priv fn config(c: std.json.Cursor) -> wwm_core.BarConfig fails { std.json.Bad, InvalidSnapshot } {
+    let .Some(position) = wwm_core.BarPosition.parse(c.field("position")?.as_str()?) else { fail InvalidSnapshot {} }
+    let bar = wwm_core.BarConfig {
         enabled: c.field("enabled")?.as_bool()?
-        position: if c.field("position")?.as_str()? == "bottom" { .Bottom } else { .Top }
+        position
         height: c.field("height")?.decode()?
         font_family: c.field("font_family")?.decode()?
         font_size: c.field("font_size")?.decode()?
@@ -73,20 +67,31 @@ priv fn config(c: std.json.Cursor) -> wwm_core.BarConfig fails { std.json.Bad } 
         show_clock: c.field("show_clock")?.decode()?
         show_date: c.field("show_date")?.decode()?
     }
+    if bar.height < 18 || bar.height > 96 || bar.font_size < 8 || bar.font_size > 32 ||
+        bar.font_family.trim().is_empty() { fail InvalidSnapshot {} }
+    bar
 }
 
-priv fn decode_snapshot(c: std.json.Cursor) -> BarSnapshot fails { std.json.Bad } {
-    let monitors: Vec<BarMonitor> = []
+priv fn valid_rect(r: wwm_core.Rect) -> bool {
+    r.x >= -100000 && r.x <= 100000 && r.y >= -100000 && r.y <= 100000 &&
+        r.w > 0 && r.w <= 100000 && r.h > 0 && r.h <= 100000
+}
+
+priv fn decode_snapshot(c: std.json.Cursor) -> BarSnapshot fails { std.json.Bad, InvalidSnapshot } {
+    let monitors: Vec<wwm_core.MonitorInfo> = []
     let items = c.field("monitors")?
     while items.next_elem()? is .Some(m) {
-        monitors.push(BarMonitor {
+        let monitor = wwm_core.MonitorInfo {
             id: m.field("id")?.as_u64()?
             name: m.field("name")?.as_str()?
             dpi: m.field("dpi")?.decode()?
             is_primary: m.field("primary")?.as_bool()?
             bounds: rect(m.field("bounds")?)?
             work_area: rect(m.field("work_area")?)?
-        })
+        }
+        if monitor.dpi < 48 || monitor.dpi > 960 || !valid_rect(monitor.bounds) ||
+            !valid_rect(monitor.work_area) { fail InvalidSnapshot {} }
+        monitors.push(move monitor)
     }
     let bar_config: Option<wwm_core.BarConfig> = .None
     if c.get_field("bar")? is .Some(b) { bar_config = .Some(config(b)?) }
@@ -106,7 +111,7 @@ pub fn parse_snapshot(json: str) -> Option<BarSnapshot> {
     let input = std.json.Cursor.new(json)
     let doc = input.next_doc() catch { std.json.Bad { .. } => return .None }
     let .Some(root) = doc else { return .None }
-    let result = decode_snapshot(root) catch { std.json.Bad { .. } => return .None }
+    let result = decode_snapshot(root) ?? return .None
     if !input.at_end() { return .None }
     .Some(result)
 }

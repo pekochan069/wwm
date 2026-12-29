@@ -39,7 +39,7 @@ priv fn options(args: Vec<str>) -> Option<Options> {
 }
 
 priv fn config_path() -> str needs { std.sys.Env, std.sys.Fs, wwm_bar_win32.BarWin32 } {
-    if std.sys.Fs.exists("wwm.toml") ?? false { return wwm_bar_win32.BarWin32.full_path("wwm.toml") }
+    if std.sys.Fs.exists("wwm.toml") ?? false { return "wwm.toml" }
     let exe = wwm_bar_win32.BarWin32.exe_dir()
     let nearby = "$exe\\wwm.toml"
     if !exe.is_empty() && (std.sys.Fs.exists(nearby) ?? false) { return nearby }
@@ -52,10 +52,10 @@ priv fn config_path() -> str needs { std.sys.Env, std.sys.Fs, wwm_bar_win32.BarW
 
 priv fn click(port: u16, event: wwm_bar_win32.BarEvent, bars: Vec<wwm_bar.MonitorBar>,
     snapshot: Option<wwm_bar.BarSnapshot>) needs { std.sys.Net } {
-    let .Some(s) = snapshot else { return }
+    if snapshot.is_none() { return }
     let .Some(bar) = bars.get_view(event.a.to_u64()) else { return }
     let .Some(segment) = bar.segments.get_view(event.b.to_u64()) else { return }
-    for command in wwm_bar.click_commands(segment.action, s.workspace) {
+    for command in wwm_bar.click_commands(segment.action) {
         if !wwm_ipc.dispatch_once(port, command) { break }
     }
 }
@@ -90,7 +90,8 @@ priv fn run(port: u16, move config: wwm_core.BarConfig) needs { std.sys.Net, std
             retry_at = now + 500
         }
         if std.mem.replace(mut stream, .None) is .Some(client) {
-            while client.poll_line() is .Some(line) {
+            for _ in 0..32 {
+                let .Some(line) = client.poll_line() else { break }
                 if wwm_bar.parse_snapshot(line) is .Some(state) {
                     if state.bar_config is .Some(theme) { config = theme.clone() }
                     snapshot = .Some(move state)
@@ -132,13 +133,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Stdio,
     let path = if opts.path.is_empty() { config_path() } else { opts.path.clone() }
     let config = wwm_core.WmConfig.default_config()
     if !path.is_empty() {
-        let source = std.sys.Fs.read_text(path) catch {
-            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("wwmbar: cannot read $path"); return 2 }
-            std.Malformed { .. } => { std.sys.Stdio.eprintln("wwmbar: invalid UTF-8 in $path"); return 2 }
+        let loaded: Option<wwm_core.WmConfig> = try {
+            .Some(wwm_config.parse(std.sys.Fs.read_text(path)?)?)
+        } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("wwmbar: cannot read $path"); .None }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("wwmbar: invalid UTF-8 in $path"); .None }
+            wwm_config.ConfigError { line, message } => { std.sys.Stdio.eprintln("$path line $line $message"); .None }
         }
-        config = wwm_config.parse(source) catch {
-            wwm_config.ConfigError { line, message } => { std.sys.Stdio.eprintln("$path line $line $message"); return 2 }
-        }
+        if loaded is .Some(parsed) { config = move parsed }
+        else if opts.parent_pid == 0 { return 2 }
     }
     let port = if opts.port == 0 { config.ipc_port } else { opts.port }
     if !opts.foreground { wwm_bar_win32.BarWin32.hide_console() }

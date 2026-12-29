@@ -306,6 +306,7 @@ pub enum Action {
     SetSplitAxis(SplitAxis)
     ToggleSplitAxis
     CycleLayout
+    CycleLayoutWorkspace(str)
     SetLayout(LayoutKind)
     ToggleAnimation
     SetAnimation(bool)

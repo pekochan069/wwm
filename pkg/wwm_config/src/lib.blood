@@ -120,6 +120,7 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
             _ => .None
         }
         "exec" => return .Some(.Exec(rest))
+        "cycle-layout" => return .Some(.CycleLayoutWorkspace(rest))
         "workspace" => return .Some(.FocusWorkspace(rest))
         "move-workspace" => return .Some(.MoveToWorkspace(rest))
         "move-follow-workspace" => return .Some(.MoveAndFollowWorkspace(rest))
@@ -320,7 +321,7 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
             "[ipc].port" => c.ipc_port = number(v, line, 1, 65535)?.to_u16()
             "[[workspace]].name" => {
                 let name = string_value(v, line)?
-                if name.trim().is_empty() { fail invalid(line, "empty workspace name") }
+                if name.is_empty() || name != name.trim() { fail invalid(line, "workspace name") }
                 for i in 0..index {
                     if c.workspaces[i].name == name { fail invalid(line, "duplicate workspace $name") }
                 }

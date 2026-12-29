@@ -12,16 +12,11 @@ pub fn truncate_chars(s: str, max_chars: u64) -> str {
 @derive(Eq, Show)
 pub enum BarClickAction { None, FocusWorkspace(str), CycleLayoutOnWorkspace(str), TogglePause }
 
-pub fn click_commands(action: BarClickAction, current_workspace: str) -> Vec<str> {
+pub fn click_commands(action: BarClickAction) -> Vec<str> {
     match action {
         .None => []
         .FocusWorkspace(name) => ["dispatch workspace $name"]
-        .CycleLayoutOnWorkspace(ws) => {
-            let commands: Vec<str> = []
-            if ws != current_workspace { commands.push("dispatch workspace $ws") }
-            commands.push("dispatch cycle-layout")
-            commands
-        }
+        .CycleLayoutOnWorkspace(ws) => ["dispatch cycle-layout $ws"]
         .TogglePause => ["dispatch toggle-pause"]
     }
 }
@@ -32,7 +27,6 @@ pub struct SystemMetrics {
     pub mem_pct: u32
     pub battery_pct: Option<u32>
     pub battery_charging: bool
-    pub year: u32
     pub month: u32
     pub day: u32
     pub hour: u32
@@ -88,7 +82,7 @@ pub fn build_monitor_bars(snapshot: Option<BarSnapshot>, fallback_monitors: Vec<
 }
 
 priv fn new_bar(id: u64, dpi: u32, work: wwm_core.Rect, c: wwm_core.BarConfig) -> MonitorBar {
-    let h = wwm_core.scale_px(c.height, dpi)
+    let h = std.num.clamp(wwm_core.scale_px(c.height, dpi), 1, work.h)
     let y = if c.position == .Top { work.y } else { work.bottom() - h }
     MonitorBar { monitor_id: id, dpi, rect: wwm_core.Rect.new(work.x, y, work.w, h), visible: true, segments: [] }
 }

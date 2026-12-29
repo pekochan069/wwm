@@ -8,12 +8,12 @@ test "truncate Unicode scalar prefixes without splitting characters" {
     assert truncate_chars("", 0) == ""
 }
 
-test "dispatch clicks in workspace focus order" {
-    assert click_commands(.FocusWorkspace("docs"), "1") == ["dispatch workspace docs"]
-    assert click_commands(.CycleLayoutOnWorkspace("1"), "1") == ["dispatch cycle-layout"]
-    assert click_commands(.CycleLayoutOnWorkspace("2"), "1") == ["dispatch workspace 2", "dispatch cycle-layout"]
-    assert click_commands(.TogglePause, "1") == ["dispatch toggle-pause"]
-    assert click_commands(.None, "1").is_empty()
+test "dispatch each click in one command targeting its workspace" {
+    assert click_commands(.FocusWorkspace("docs")) == ["dispatch workspace docs"]
+    assert click_commands(.CycleLayoutOnWorkspace("1")) == ["dispatch cycle-layout 1"]
+    assert click_commands(.CycleLayoutOnWorkspace("2")) == ["dispatch cycle-layout 2"]
+    assert click_commands(.TogglePause) == ["dispatch toggle-pause"]
+    assert click_commands(.None).is_empty()
 }
 
 priv fn display(id: u64, x: i32, dpi: u32) -> wwm_core.MonitorInfo {
@@ -51,7 +51,7 @@ test "decode the full state wire format and reject non snapshots" {
 
 priv fn sample() -> SystemMetrics {
     SystemMetrics { cpu_pct: 12, mem_pct: 48, battery_pct: .Some(85), battery_charging: true,
-        year: 2026, month: 2, day: 9, hour: 7, minute: 5 }
+        month: 2, day: 9, hour: 7, minute: 5 }
 }
 
 test "offline bars use fallback work areas and formatted system widgets" {
@@ -79,8 +79,8 @@ test "monitor local workspace badges focus titles fullscreen and widget switches
     let snap = BarSnapshot {
         mode: "resize", paused: true, workspace: "A", focus: 5, bar_active: true, bar_config: .None
         monitors: [
-            BarMonitor { id: 77, dpi: 96, name: "one", is_primary: true, bounds: display(77, 0, 96).bounds, work_area: display(77, 0, 96).work_area },
-            BarMonitor { id: 51, dpi: 144, name: "two", is_primary: false, bounds: display(51, -1600, 144).bounds, work_area: display(51, -1600, 144).work_area }
+            wwm_core.MonitorInfo { id: 77, dpi: 96, name: "one", is_primary: true, bounds: display(77, 0, 96).bounds, work_area: display(77, 0, 96).work_area },
+            wwm_core.MonitorInfo { id: 51, dpi: 144, name: "two", is_primary: false, bounds: display(51, -1600, 144).bounds, work_area: display(51, -1600, 144).work_area }
         ]
         workspaces: [
             BarWorkspace { name: "A", monitor: 0, active: true, keep_alive: true, layout: "tree", focus: 5, fullscreen: 5 },
@@ -137,4 +137,20 @@ test "accept a standalone snapshot without bar settings and reject trailing data
     let .Some(s) = parsed else { return }
     assert s.bar_config.is_none() && !s.bar_active
     assert parse_snapshot("$line {}").is_none()
+}
+
+test "snapshot rejects invalid bar settings and monitor geometry" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    let _ = s.on_monitors_changed([display(33, -1600, 144)])
+    let json = s.json("state")
+    assert parse_snapshot(json).is_some()
+    for bad in [json.replace("\"height\":30", "\"height\":17"), json.replace("\"height\":30", "\"height\":97"),
+        json.replace("\"font_size\":13", "\"font_size\":7"), json.replace("\"font_size\":13", "\"font_size\":33"),
+        json.replace("\"top\"", "\"left\""), json.replace("Segoe UI", "   "),
+        json.replace("\"height\":850", "\"height\":0"), json.replace("\"width\":1600", "\"width\":-1"),
+        json.replace("\"dpi\":144", "\"dpi\":47"), json.replace("\"dpi\":144", "\"dpi\":961"),
+        json.replace("-1600", "-2147483648"), json.replace("\"y\":10", "\"y\":2147483647")] {
+        assert bad != json
+        assert parse_snapshot(bad).is_none()
+    }
 }
