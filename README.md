@@ -75,7 +75,7 @@ To run the bar separately, disable automatic startup and connect to the running 
 
 ## Animations
 
-The defaults in `wwm.example.toml` animate moves and drag returns, newly opened windows, same-monitor workspace switches and the focus border. Initial placement skips the opening effect. Set `enabled = false` to disable all effects or turn off individual effects below.
+The defaults in `wwm.example.toml` animate moves and drag returns, newly opened windows and same-monitor workspace switches. Focus changes snap the border immediately unless `border_glide = true` is set. Initial placement skips the opening effect. Set `enabled = false` to disable all effects or turn off individual effects below.
 
 ```toml
 [animation]
@@ -86,7 +86,7 @@ curve = "ease_out_cubic"
 window_move = true
 window_open = true
 workspace_switch = true
-border_glide = true
+border_glide = false
 ```
 
 Other curves are `linear`, `ease_out_quint` and `ease_out_expo`. Use `wwmctl pause`, `wwmctl resume` or `wwmctl animation on|off|toggle` for runtime changes.

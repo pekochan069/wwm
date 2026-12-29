@@ -59,7 +59,7 @@ curve = "ease_out_cubic"
 window_move = true
 window_open = true
 workspace_switch = true
-border_glide = true
+border_glide = false
 
 # Loopback only. Local clients can dispatch commands, including exec.
 [ipc]

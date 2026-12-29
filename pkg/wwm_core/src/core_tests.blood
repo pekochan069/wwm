@@ -486,6 +486,7 @@ test "glide retargets continuously then follows motion and clears on disable" {
     let a = Animator.new()
     let cfg = AnimationConfig.default_config()
     cfg.curve = .Linear
+    cfg.border_glide = true
     let left = BorderTarget { window_id: 1, rect: Rect.new(0, 0, 400, 300), color: 1, width: 2, visible: true }
     let right = BorderTarget { window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 3, visible: true }
     a.plan_transition(cfg, [], [], .Some(left), .Some(right), 0, [], false, 0)
@@ -519,6 +520,7 @@ test "glide follows resize of the same focused window" {
     let a = Animator.new()
     let cfg = AnimationConfig.default_config()
     cfg.curve = .Linear
+    cfg.border_glide = true
     let target = BorderTarget { window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 3, visible: true }
     a.animate_border(target, Rect.new(0, 0, 400, 300), 0, 100, .Linear)
     let mid = a.tick_frame(50, .None).border
@@ -647,8 +649,10 @@ test "focus leaves moving window at live position" {
     next.window_id += 1
     next.rect.x = 800
     let a = Animator.new()
+    let cfg = AnimationConfig.default_config()
+    cfg.border_glide = true
     a.animate_curve(p.window_id, Rect.new(0, 0, 400, 300), p.visible_rect, 0, 100, .Linear)
-    a.plan_transition(AnimationConfig.default_config(), [p], [p], .Some(old), .Some(next), 0, [], false, 50)
+    a.plan_transition(cfg, [p], [p], .Some(old), .Some(next), 0, [], false, 50)
     let mid = next
     mid.rect.x = 200
     assert a.tick_frame(50, .None).border == .Some(mid)
@@ -660,8 +664,10 @@ test "reload restyles active glide without restarting it" {
     let next = old
     next.color = 3
     next.width = 4
+    let cfg = AnimationConfig.default_config()
+    cfg.border_glide = true
     a.animate_border(old, Rect.new(0, 0, 400, 300), 0, 100, .Linear)
-    a.plan_transition(AnimationConfig.default_config(), [], [], .Some(old), .Some(next), 0, [], false, 50)
+    a.plan_transition(cfg, [], [], .Some(old), .Some(next), 0, [], false, 50)
     let mid = next
     mid.rect.x = 200
     assert a.tick_frame(50, .None).border == .Some(mid)
@@ -840,4 +846,15 @@ test "refocusing current workspace publishes transient layout reset" {
     assert s.drain_events().contains(.LayoutChanged { workspace: "2", layout })
     let _ = s.dispatch_action(.FocusWorkspace("1"))
     assert s.revision == before + 1
+}
+
+test "default config snaps focus border without gliding on focus change" {
+    let a = Animator.new()
+    let cfg = AnimationConfig.default_config()
+    assert !cfg.border_glide
+    let left = BorderTarget { window_id: 1, rect: Rect.new(0, 0, 400, 300), color: 1, width: 2, visible: true }
+    let right = BorderTarget { window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 2, visible: true }
+    a.plan_transition(cfg, [], [], .Some(left), .Some(right), 0, [], false, 0)
+    assert !a.is_active()
+    assert a.tick_frame(50, .Some(right)).border == .Some(right)
 }
