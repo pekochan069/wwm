@@ -55,6 +55,7 @@ priv extern service Win32Ffi {
     fn spawn_background(path: [u8], explicit_config: u32) -> i32 = "wwm_win32_spawn_background"
     fn bar_start(port: u32, path: [u8], explicit_config: u32) -> i32 = "wwm_win32_bar_start"
     fn bar_running() -> i32 = "wwm_win32_bar_running"
+    fn bar_stop_async() = "wwm_win32_bar_stop_async"
     fn bar_stop() = "wwm_win32_bar_stop"
     fn signal_ready(name: [u8]) = "wwm_win32_signal_ready"
     fn exe_dir(mut out: [u8]) -> i32 = "wwm_win32_exe_dir"
@@ -129,6 +130,7 @@ pub service Win32 default Win32.Live {
     fn spawn_background(config_path: str, explicit_config: bool) -> i32
     fn bar_start(port: u16, config_path: str, explicit_config: bool) -> bool
     fn bar_running() -> bool
+    fn bar_stop_async()
     fn bar_stop()
     fn signal_ready(event_name: str)
     fn exe_dir() -> str
@@ -171,6 +173,7 @@ pub layer Win32.Live: Win32 needs { Win32Ffi } {
         Win32Ffi.bar_start(port.to_u32(), std.bytes.of_str(config_path), flag(explicit_config)) != 0
     }
     fn bar_running() -> bool { Win32Ffi.bar_running() != 0 }
+    fn bar_stop_async() { Win32Ffi.bar_stop_async() }
     fn bar_stop() { Win32Ffi.bar_stop() }
     fn signal_ready(event_name: str) { Win32Ffi.signal_ready(std.bytes.of_str(event_name)) }
     fn exe_dir() -> str {

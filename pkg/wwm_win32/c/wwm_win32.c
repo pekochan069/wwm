@@ -91,26 +91,32 @@ static BOOL daemon_command(wchar_t *exe, wchar_t *cmd, const wchar_t *ready,
 
 static HANDLE bar_process;
 static DWORD bar_pid;
+static BOOL bar_stopping;
+static ULONGLONG bar_stop_deadline;
 
 static void release_bar_process(void) {
   CloseHandle(bar_process);
   bar_process = NULL;
   bar_pid = 0;
+  bar_stopping = FALSE;
 }
 
 int wwm_win32_bar_running(void) {
   if (!bar_process)
     return 0;
-  if (WaitForSingleObject(bar_process, 0) == WAIT_TIMEOUT)
-    return 1;
-  release_bar_process();
-  return 0;
+  if (WaitForSingleObject(bar_process, 0) != WAIT_TIMEOUT) {
+    release_bar_process();
+    return 0;
+  }
+  if (bar_stopping && GetTickCount64() >= bar_stop_deadline)
+    TerminateProcess(bar_process, 0);
+  return 1;
 }
 
 int wwm_win32_bar_start(unsigned port, const char *config, size_t len,
                         unsigned explicit_config) {
   if (wwm_win32_bar_running())
-    return 1;
+    return !bar_stopping;
   wchar_t exe[PATH_CAP], cmd[PATH_CAP], path[PATH_CAP] = {0};
   if (!module_path(exe))
     return 0;
@@ -150,6 +156,14 @@ static BOOL CALLBACK close_bar_window(HWND hwnd, LPARAM unused) {
       !wcscmp(name, L"WwmStatusBar"))
     PostMessageW(hwnd, WM_CLOSE, 0, 0);
   return TRUE;
+}
+
+void wwm_win32_bar_stop_async(void) {
+  if (!wwm_win32_bar_running() || bar_stopping)
+    return;
+  EnumWindows(close_bar_window, 0);
+  bar_stopping = TRUE;
+  bar_stop_deadline = GetTickCount64() + 1500;
 }
 
 void wwm_win32_bar_stop(void) {
@@ -1126,7 +1140,6 @@ static void stop_tray(void) {
 }
 
 void wwm_win32_shutdown(void) {
-  wwm_win32_bar_stop();
   if (keyboard) {
     UnhookWindowsHookEx(keyboard);
     keyboard = NULL;
@@ -1136,6 +1149,7 @@ void wwm_win32_shutdown(void) {
       UnhookWinEvent(hooks[i]);
       hooks[i] = NULL;
     }
+  wwm_win32_bar_stop();
   while (records) {
     Record *r = records;
     records = r->next;

@@ -64,7 +64,6 @@ typedef struct {
   uint32_t battery;
   uint32_t has_battery;
   uint32_t charging;
-  uint32_t year;
   uint32_t month;
   uint32_t day;
   uint32_t hour;
@@ -108,14 +107,6 @@ static BOOL module_path(wchar_t *exe) {
   return n && n < PATH_CAP;
 }
 
-static BOOL absolute_path(const char *path, size_t len, wchar_t *out) {
-  wchar_t input[PATH_CAP];
-  if (!wide(path, len, input, PATH_CAP) || wcschr(input, L'"'))
-    return FALSE;
-  DWORD n = GetFullPathNameW(input, PATH_CAP, out, NULL);
-  return n && n < PATH_CAP;
-}
-
 static int path_bytes(const wchar_t *path, char *buf, size_t cap) {
   if (!cap || cap > INT_MAX)
     return 0;
@@ -132,12 +123,6 @@ int wwm_bar_win32_exe_dir(char *buf, size_t cap) {
     return 0;
   *sep = 0;
   return path_bytes(exe, buf, cap);
-}
-
-int wwm_bar_win32_full_path(const char *path, size_t len, char *buf,
-                            size_t cap) {
-  wchar_t out[PATH_CAP];
-  return absolute_path(path, len, out) ? path_bytes(out, buf, cap) : 0;
 }
 
 int wwm_bar_win32_init_dpi(void) {
@@ -220,11 +205,10 @@ void wwm_bar_win32_metrics(RawMetrics *out, size_t cap) {
       power.BatteryFlag != 255 && power.BatteryLifePercent <= 100) {
     out->has_battery = 1;
     out->battery = power.BatteryLifePercent;
-    out->charging = power.ACLineStatus == 1;
+    out->charging = (power.BatteryFlag & 8) != 0;
   }
   SYSTEMTIME t;
   GetLocalTime(&t);
-  out->year = t.wYear;
   out->month = t.wMonth;
   out->day = t.wDay;
   out->hour = t.wHour;

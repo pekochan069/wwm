@@ -42,10 +42,10 @@ priv fn Desktop.sync_bar(mut d: Desktop, has_bar_peers: bool, now: u64) needs { 
             d.bar_retry_at = now + 5000
         }
     } else {
-        if wwm_win32.Win32.bar_running() { wwm_win32.Win32.bar_stop() }
+        wwm_win32.Win32.bar_stop_async()
         d.bar_retry_at = 0
     }
-    let active = wwm_win32.Win32.bar_running() || has_bar_peers
+    let active = (wwm_win32.Win32.bar_running() && d.state.config.bar.enabled) || has_bar_peers
     if active != d.state.bar_active {
         let p = d.state.set_bar_active(active)
         d.apply(p)
@@ -242,8 +242,8 @@ priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.s
         std.sys.Stdio.eprintln("wwm: failed to install Windows hooks")
         return 1
     }
-    defer wwm_win32.Win32.shutdown()
     defer wwm_win32.Win32.bar_stop()
+    defer wwm_win32.Win32.shutdown()
     d.refresh()
     d.sync_bar(server.has_bar_peers(), now_ms())
     d.initialized = true

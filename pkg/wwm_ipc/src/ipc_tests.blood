@@ -151,3 +151,44 @@ test "bar contract nonblocking stream and one shot action" {
         assert !stream.is_connected()
     }
 }
+
+test "slow bar receives only the latest unsent frame after any partial frame" {
+    provide { std.sys.Net.Live } {
+        let server = Server.open(0)?
+        defer server.close()
+        let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+        let stream = BarStream.open(server.port()?)?
+        defer stream.close()
+        let initial: Option<str> = .None
+        for _ in 0..1000 {
+            let _ = server.poll(s)
+            initial = stream.poll_line()
+            if initial.is_some() { break }
+        }
+        assert initial == .Some(s.json("state"))
+        s.set_paused(true)
+        server.sync_bar(s)
+        s.set_paused(false)
+        server.sync_bar(s)
+        let first = s.json("state")
+        assert server.peers[0].output.to_str()? == "$first\n"
+
+        // Send just the opening brace to force a deterministic partial write.
+        let fd = std.os.from_raw(server.peers[0].raw)
+        let sent = try std.sys.Net.send(fd, std.bytes.of_str("{"))
+        let _ = std.os.into_raw(move fd)
+        assert sent.is_ok()
+        server.peers[0].sent = 1
+        s.set_paused(true)
+        server.sync_bar(s)
+        s.set_animation_enabled(false)
+        server.sync_bar(s)
+        let latest = s.json("state")
+        let lines: Vec<str> = []
+        for _ in 0..1000 {
+            let _ = server.poll(s)
+            if stream.poll_line() is .Some(line) { lines.push(move line) }
+        }
+        assert lines == [first, latest]
+    }
+}

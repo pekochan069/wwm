@@ -112,3 +112,19 @@ test "bar contract validates custom settings at their source line" {
         assert n == 3
     }
 }
+
+test "workspace names reject surrounding whitespace at the name line" {
+    for name in [" Work ", " Work", "Work "] {
+        let n = try {
+            let _ = parse("[[workspace]]\nname = '$name'")?
+            0
+        } catch { ConfigError { line, .. } => line }
+        assert n == 2
+    }
+}
+
+test "cycle layout accepts an optional workspace" {
+    assert parse_action("cycle-layout") == .Some(.CycleLayout)
+    assert parse_action("cycle-layout 6") == .Some(.CycleLayoutWorkspace("6"))
+    assert parse_action("cycle-layout Work desk") == .Some(.CycleLayoutWorkspace("Work desk"))
+}

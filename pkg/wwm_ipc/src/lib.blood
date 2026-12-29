@@ -53,6 +53,7 @@ priv struct Peer {
     input: std.bytes.Bytes
     output: std.bytes.Bytes
     sent: u64
+    pending_bar: Option<str>
     bar: bool
     bar_revision: u64
     subscribed: bool
@@ -119,6 +120,10 @@ priv fn Peer.step(mut p: Peer, s: wwm_core.WmState, mut actions: Vec<wwm_core.Ac
         if p.sent == p.output.len() {
             p.output.clear()
             p.sent = 0
+            if std.mem.replace(mut p.pending_bar, .None) is .Some(next) {
+                p.output.push_str(next)
+                p.output.push_byte(10)
+            }
             if !p.subscribed { return false }
         }
     }
@@ -134,7 +139,8 @@ pub fn Server.poll(mut server: Server, s: wwm_core.WmState) -> Vec<wwm_core.Acti
         let incoming = try { std.os.into_raw(std.sys.Net.accept_nonblocking(listener)?) }
         if incoming is .Ok(fd) {
             server.peers.push(Peer { raw: fd, input: std.bytes.Bytes.new(),
-                output: std.bytes.Bytes.new(), sent: 0, bar: false, bar_revision: 0, subscribed: false, answered: false, idle: 0 })
+                output: std.bytes.Bytes.new(), sent: 0, pending_bar: .None, bar: false,
+                bar_revision: 0, subscribed: false, answered: false, idle: 0 })
         }
     }
     let i: u64 = 0
@@ -160,9 +166,14 @@ pub fn Server.sync_bar(mut server: Server, s: wwm_core.WmState) {
     let snapshot = s.json("state")
     for p in mut server.peers {
         // The initial subscription reply already carries its current revision.
-        if p.bar && p.bar_revision != s.revision && p.output.len() <= 1048576 {
-            p.output.push_str(snapshot)
-            p.output.push_byte(10)
+        if p.bar && p.bar_revision != s.revision {
+            if p.sent == 0 {
+                p.output.clear()
+                p.output.push_str(snapshot)
+                p.output.push_byte(10)
+            } else {
+                p.pending_bar = .Some(snapshot.clone())
+            }
             p.bar_revision = s.revision
         }
     }
