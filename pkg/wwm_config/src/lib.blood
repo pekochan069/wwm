@@ -119,10 +119,9 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
             let .Some(target) = wwm_core.FlipTarget.parse(rest) else { return .None }
             return .Some(.Flip(target))
         }
-        "split" => return match rest {
-            "horizontal" | "h" => .Some(.SetSplitAxis(.Horizontal))
-            "vertical" | "v" => .Some(.SetSplitAxis(.Vertical))
-            _ => .None
+        "split" => {
+            let .Some(axis) = wwm_core.SplitAxis.parse(rest) else { return .None }
+            return .Some(.SetSplitAxis(axis))
         }
         "exec" => return .Some(.Exec(rest))
         "cycle-layout" => return .Some(.CycleLayoutWorkspace(rest))

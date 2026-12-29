@@ -124,17 +124,17 @@ pub fn Direction.name(d: Direction) -> str {
 pub enum FlipTarget {
     Parent
     Root
-    Horizontal
-    Vertical
+    Axis(SplitAxis)
 }
 
 pub fn FlipTarget.parse(s: str) -> Option<FlipTarget> {
     match s {
         "parent" => .Some(.Parent)
         "root" => .Some(.Root)
-        "horizontal" | "h" => .Some(.Horizontal)
-        "vertical" | "v" => .Some(.Vertical)
-        _ => .None
+        _ => {
+            let .Some(axis) = SplitAxis.parse(s) else { return .None }
+            .Some(.Axis(axis))
+        }
     }
 }
 
@@ -142,6 +142,14 @@ pub fn FlipTarget.parse(s: str) -> Option<FlipTarget> {
 pub enum SplitAxis {
     Horizontal
     Vertical
+}
+
+pub fn SplitAxis.parse(s: str) -> Option<SplitAxis> {
+    match s {
+        "horizontal" | "h" => .Some(.Horizontal)
+        "vertical" | "v" => .Some(.Vertical)
+        _ => .None
+    }
 }
 
 pub fn SplitAxis.toggle(a: SplitAxis) -> SplitAxis {
