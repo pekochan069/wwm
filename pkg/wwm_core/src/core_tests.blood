@@ -529,3 +529,59 @@ test "glide follows resize of the same focused window" {
     assert a.tick_frame(150, .None).border == .Some(resized)
     assert !a.is_active()
 }
+
+test "border glide hands off to a moving window without reversing" {
+    let a = Animator.new()
+    let origin = Rect.new(0, 0, 400, 300)
+    let goal = Rect.new(400, 0, 400, 300)
+    let target = BorderTarget { window_id: 2, rect: goal, color: 1, width: 2, visible: true }
+    a.animate_curve(2, Rect.new(200, 0, 400, 300), goal, 0, 200, .Linear)
+    a.animate_border(target, origin, 0, 100, .Linear)
+    let at_start = a.tick_frame(0, .Some(target))
+    let halfway = a.tick_frame(50, .Some(target))
+    let arrival = a.tick_frame(100, .Some(target))
+    let after = a.tick_frame(110, .Some(target))
+    let end = a.tick_frame(200, .Some(target))
+    let positions: Vec<i32> = []
+    for frame in [at_start, halfway, arrival, after, end] {
+        if frame.border is .Some(b) { positions.push(b.rect.x) }
+    }
+    assert positions.len() == 5
+    assert positions[3] >= positions[2]
+    assert positions == [0, 125, 300, 310, 400]
+}
+
+priv fn move_after_reload(window_move: bool, duration_ms: u32) -> Animator {
+    let s = two_panes()
+    let old = s.plan().placements[0]
+    let next = old
+    next.visible_rect.x += 100
+    let cfg = AnimationConfig.default_config()
+    let a = Animator.new()
+    a.plan_transition(cfg, [old], [next], .None, .None, 0, [], false, 0)
+    assert a.is_active()
+    cfg.window_move = window_move
+    cfg.duration_ms = duration_ms
+    a.plan_transition(cfg, [next], [next], .None, .None, 0, [], false, 50)
+    a
+}
+
+test "disabling window moves cancels motion to an unchanged destination" {
+    assert !move_after_reload(false, 140).is_active()
+}
+
+test "zero duration cancels motion to an unchanged destination" {
+    assert !move_after_reload(true, 0).is_active()
+}
+
+test "paused dispatch skips a shadowing focus binding on the resume stroke" {
+    let s = two_panes()
+    let stroke = KeyStroke { mods: 1, vk: 80 }
+    s.config.keybinds = [
+        KeybindConfig { mode: "default", stroke, action: .FocusDir(.Left) },
+        KeybindConfig { mode: "default", stroke, action: .TogglePause }
+    ]
+    s.set_paused(true)
+    let _ = s.on_key_pressed(stroke)
+    assert !s.paused
+}

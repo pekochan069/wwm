@@ -439,13 +439,11 @@ priv fn WmState.set_mode(mut s: WmState, mode: str) {
 }
 
 pub fn WmState.on_key_pressed(mut s: WmState, key: KeyStroke) -> ApplyPlan {
-    for i in 0..s.config.keybinds.len() {
-        if s.config.keybinds[i].stroke == key && s.config.keybinds[i].mode == s.mode {
-            let a = s.config.keybinds[i].action.clone()
-            if s.paused && a != .TogglePause && a != .SetPause(false) && a != .Quit {
-                return ApplyPlan.empty()
-            }
-            return s.dispatch_action(a)
+    for k in s.config.keybinds {
+        if s.paused && !k.allowed_when_paused() { continue }
+        if k.stroke == key && k.mode == s.mode {
+            let action = k.action.clone()
+            return s.dispatch_action(action)
         }
     }
     ApplyPlan.empty()

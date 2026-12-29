@@ -243,7 +243,7 @@ pub layer Win32.Live: Win32 needs { Win32Ffi } {
         let buf: Vec<Key> = []
         for k in keys {
             if paused {
-                if k.mode != "default" || (k.action != .TogglePause && k.action != .SetPause(false) && k.action != .Quit) { continue }
+                if !k.allowed_when_paused() { continue }
             } else if k.mode != mode { continue }
             buf.push(Key { mods: k.stroke.mods, vk: k.stroke.vk })
         }

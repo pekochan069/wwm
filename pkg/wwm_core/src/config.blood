@@ -41,6 +41,10 @@ pub struct KeybindConfig {
     pub action: Action
 }
 
+pub fn KeybindConfig.allowed_when_paused(k: KeybindConfig) -> bool {
+    k.mode == "default" && (k.action == .TogglePause || k.action == .SetPause(false) || k.action == .Quit)
+}
+
 /// User-defined window matching rule.
 @derive(Eq, Show)
 pub struct WindowRule {

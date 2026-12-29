@@ -176,6 +176,7 @@ pub fn Animator.plan_transition(mut a: Animator, config: AnimationConfig, old_ta
         a.clear()
         return
     }
+    if config.duration_ms == 0 { a.tracks.clear() }
     let i: u64 = 0
     while i < a.tracks.len() {
         let id = a.tracks[i].window_id
@@ -194,12 +195,10 @@ pub fn Animator.plan_transition(mut a: Animator, config: AnimationConfig, old_ta
         let old = placement_for(old_targets, id)
         if old is .Some(p) {
             if p.visible {
-                if p.visible_rect != rect {
-                    if config.window_move {
-                        a.animate_curve(id, p.visible_rect, rect, now_ms, config.duration_ms, config.curve)
-                    } else {
-                        a.remove(id)
-                    }
+                if !config.window_move {
+                    a.remove(id)
+                } else if p.visible_rect != rect {
+                    a.animate_curve(id, p.visible_rect, rect, now_ms, config.duration_ms, config.curve)
                 }
                 continue
             }
@@ -232,7 +231,7 @@ pub fn Animator.plan_transition(mut a: Animator, config: AnimationConfig, old_ta
     if a.border_track is .Some(bt) {
         if bt.window_id != nb.window_id { a.clear_border() }
         else if bt.target_rect != nb.rect {
-            a.animate_border(nb, bt.rect_at(now_ms), now_ms, config.border_duration_ms, config.curve)
+            a.animate_border(nb, bt.start_rect, now_ms, config.border_duration_ms, config.curve)
         }
     }
 }
@@ -246,11 +245,11 @@ priv fn placement_for(targets: Vec<WindowPlacement>, id: u64) -> Option<WindowPl
 
 pub fn Animator.animate_border(mut a: Animator, target: BorderTarget, from_rect: Rect, now_ms: u64,
     duration_ms: u32, curve: AnimationCurve) {
-    if duration_ms == 0 || from_rect == target.rect {
+    let start_rect = if a.border_track is .Some(bt) { bt.rect_at(now_ms) } else { from_rect }
+    if duration_ms == 0 || start_rect == target.rect {
         a.clear_border()
         return
     }
-    let start_rect = if a.border_track is .Some(bt) { bt.rect_at(now_ms) } else { from_rect }
     a.border_track = .Some(BorderAnim {
         window_id: target.window_id, start_rect, target_rect: target.rect, color: target.color,
         width: target.width, start_ms: now_ms, duration_ms, curve
@@ -269,8 +268,16 @@ pub fn Animator.tick_frame(mut a: Animator, now_ms: u64, steady_border: Option<B
     let windows = a.tick(now_ms)
     let border = steady_border
     if a.border_track is .Some(bt) {
+        let dest = bt.target_rect
+        for window in windows {
+            if window.0 == bt.window_id {
+                dest = window.1
+                break
+            }
+        }
+        let rect = bt.start_rect.lerp_permille(dest, progress(bt.start_ms, bt.duration_ms, bt.curve, now_ms))
         border = .Some(BorderTarget {
-            window_id: bt.window_id, rect: bt.rect_at(now_ms), color: bt.color, width: bt.width, visible: true
+            window_id: bt.window_id, rect, color: bt.color, width: bt.width, visible: true
         })
         if now_ms >= bt.start_ms && now_ms - bt.start_ms >= bt.duration_ms.to_u64() {
             a.clear_border()

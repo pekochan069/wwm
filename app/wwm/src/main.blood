@@ -76,12 +76,14 @@ priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.W
         d.drag_override = .None
     }
     let areas: Vec<(u64, wwm_core.Rect, u32)> = []
-    for target in p.placements {
-        if !target.visible { continue }
-        let i = d.state.index(target.window_id)
-        let ws = d.state.windows[i].ws
-        let m = d.state.monitors[d.state.workspaces[ws].monitor]
-        areas.push((target.window_id, m.work_area, m.dpi))
+    if c.animation.enabled && c.animation.workspace_switch && direction != 0 {
+        for target in p.placements {
+            if !target.visible { continue }
+            let i = d.state.index(target.window_id)
+            let ws = d.state.windows[i].ws
+            let m = d.state.monitors[d.state.workspaces[ws].monitor]
+            areas.push((target.window_id, m.work_area, m.dpi))
+        }
     }
     d.animator.plan_transition(c.animation, d.targets, p.placements, d.border, p.border, direction, areas, d.initialized, now)
     d.targets = p.placements.clone()
@@ -379,12 +381,17 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, 
     if !foreground && !daemon {
         if wwm_win32.Win32.is_running() { std.sys.Stdio.eprintln("wwm: already running"); return 1 }
         let code = wwm_win32.Win32.spawn_background(path, explicit)
-        if code != 0 {
+        if code == 0 {
+            std.sys.Stdio.write_out("wwm: running in background (system tray active)\n")?
+        } else if code == -2 {
+            std.sys.Stdio.write_out("wwm: running in background (system tray pending Explorer)\n")?
+        } else if code == -1 {
+            std.sys.Stdio.write_out("wwm: launched in background (still initializing; check tray or wwmctl ping)\n")?
+        } else {
             std.sys.Stdio.eprintln("wwm: failed to start background daemon")
             if code < 1 || code > 255 { return 1 }
             return code.to_u8()
         }
-        std.sys.Stdio.write_out("wwm: running in background (system tray active)\n")?
         return 0
     }
     let desktop = Desktop { state, animator: wwm_core.Animator.new(), targets: [], border: .None,

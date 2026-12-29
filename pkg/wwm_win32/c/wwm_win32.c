@@ -89,6 +89,9 @@ static BOOL daemon_command(wchar_t *exe, wchar_t *cmd, const wchar_t *ready,
   return n > 0 && n < PATH_CAP - 1;
 }
 
+static CRITICAL_SECTION tray_lock;
+static BOOL tray_added;
+
 int wwm_win32_spawn_background(const char *config, size_t len,
                                unsigned explicit_config) {
   wchar_t exe[PATH_CAP], cmd[PATH_CAP], name[96];
@@ -103,30 +106,51 @@ int wwm_win32_spawn_background(const char *config, size_t len,
     CloseHandle(ready);
     return 1;
   }
+  wchar_t name_notray[104];
+  swprintf(name_notray, ARRAYSIZE(name_notray), L"%ls.notray", name);
+  HANDLE ready_notray = CreateEventW(NULL, TRUE, FALSE, name_notray);
+  if (!ready_notray || GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (ready_notray)
+      CloseHandle(ready_notray);
+    CloseHandle(ready);
+    return 1;
+  }
   STARTUPINFOW si = {sizeof(si)};
   si.dwFlags = STARTF_USESHOWWINDOW;
   si.wShowWindow = SW_HIDE;
   PROCESS_INFORMATION pi;
-  DWORD code = 1;
+  int code = 1;
   if (CreateProcessW(exe, cmd, NULL, NULL, FALSE,
                      CREATE_NO_WINDOW | DETACHED_PROCESS, NULL, NULL, &si, &pi)) {
-    HANDLE waits[] = {ready, pi.hProcess};
-    DWORD result = WaitForMultipleObjects(2, waits, FALSE, 5000);
+    HANDLE waits[] = {ready, ready_notray, pi.hProcess};
+    DWORD result = WaitForMultipleObjects(ARRAYSIZE(waits), waits, FALSE, 5000);
     if (result == WAIT_OBJECT_0)
       code = 0;
-    else if (result == WAIT_OBJECT_0 + 1 &&
-             (!GetExitCodeProcess(pi.hProcess, &code) || !code))
-      code = 1;
+    else if (result == WAIT_OBJECT_0 + 1)
+      code = -2;
+    else if (result == WAIT_TIMEOUT)
+      code = -1;
+    else if (result == WAIT_OBJECT_0 + 2) {
+      DWORD child;
+      if (GetExitCodeProcess(pi.hProcess, &child) && child)
+        code = (int)child;
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
   }
+  CloseHandle(ready_notray);
   CloseHandle(ready);
-  return (int)code;
+  return code;
 }
 
 void wwm_win32_signal_ready(const char *name, size_t len) {
-  wchar_t wname[256];
-  if (!wide(name, len, wname, ARRAYSIZE(wname)))
+  wchar_t wname[256 + ARRAYSIZE(L".notray")];
+  if (!wide(name, len, wname, 256))
+    return;
+  EnterCriticalSection(&tray_lock);
+  BOOL active = tray_added;
+  LeaveCriticalSection(&tray_lock);
+  if (!active && wcscat_s(wname, ARRAYSIZE(wname), L".notray"))
     return;
   HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, wname);
   if (ready) {
@@ -157,6 +181,8 @@ int wwm_win32_autostart_set(unsigned enable, const char *config, size_t len) {
   }
   wchar_t exe[PATH_CAP], cmd[PATH_CAP];
   if (!daemon_command(exe, cmd, NULL, config, len))
+    return 0;
+  if (wcslen(cmd) >= 260)
     return 0;
   if (RegCreateKeyExW(HKEY_CURRENT_USER, run_key, 0, NULL, 0, KEY_SET_VALUE,
                       NULL, &key, NULL) != ERROR_SUCCESS)
@@ -771,10 +797,15 @@ void wwm_win32_keys(const Key *keys, size_t n) {
 }
 
 #define WM_WWM_TRAY (WM_APP + 1)
+#define WM_WWM_TRAY_UPDATE (WM_APP + 2)
+#define WM_WWM_TRAY_CMD (WM_APP + 3)
 #define TRAY_ICON_UID 1
+static HANDLE tray_thread, tray_ready;
+static HWND tray_window;
+static BOOL tray_stopping;
 static UINT msg_taskbar_created;
 static HICON tray_icons[2];
-static BOOL tray_added, tray_paused, tray_anim_enabled, tray_autostart_enabled;
+static BOOL tray_paused, tray_anim_enabled, tray_autostart_enabled;
 static wchar_t tray_tip[128];
 
 static HICON create_tray_icon(BOOL paused) {
@@ -812,23 +843,28 @@ static HICON create_tray_icon(BOOL paused) {
 }
 
 static void notify_tray(DWORD action) {
-  if (!message_window)
-    return;
   NOTIFYICONDATAW nid = {sizeof(nid)};
-  nid.hWnd = message_window;
+  nid.hWnd = tray_window;
   nid.uID = TRAY_ICON_UID;
   if (action != NIM_DELETE) {
-    HICON *icon = &tray_icons[tray_paused];
+    EnterCriticalSection(&tray_lock);
+    BOOL paused = tray_paused;
+    lstrcpynW(nid.szTip, *tray_tip ? tray_tip : L"wwm", ARRAYSIZE(nid.szTip));
+    LeaveCriticalSection(&tray_lock);
+    HICON *icon = &tray_icons[paused];
     if (!*icon)
-      *icon = create_tray_icon(tray_paused);
+      *icon = create_tray_icon(paused);
     if (!*icon)
       return;
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     nid.uCallbackMessage = WM_WWM_TRAY;
     nid.hIcon = *icon;
-    lstrcpynW(nid.szTip, *tray_tip ? tray_tip : L"wwm", ARRAYSIZE(nid.szTip));
   }
-  tray_added = Shell_NotifyIconW(action, &nid) && action != NIM_DELETE;
+  // Explorer can stall. Keep shell calls outside the shared lock.
+  BOOL added = Shell_NotifyIconW(action, &nid) && action != NIM_DELETE;
+  EnterCriticalSection(&tray_lock);
+  tray_added = added;
+  LeaveCriticalSection(&tray_lock);
 }
 
 void wwm_win32_tray_update(unsigned paused, unsigned anim, unsigned autostart,
@@ -843,13 +879,22 @@ void wwm_win32_tray_update(unsigned paused, unsigned anim, unsigned autostart,
     lstrcpynW(next, decoded, 128);
   if (IS_HIGH_SURROGATE(next[126]))
     next[126] = 0;
+  EnterCriticalSection(&tray_lock);
   BOOL changed = tray_paused != !!paused || wcscmp(tray_tip, next);
   tray_paused = !!paused;
   tray_anim_enabled = !!anim;
   tray_autostart_enabled = !!autostart;
   lstrcpynW(tray_tip, next, ARRAYSIZE(tray_tip));
-  if (!tray_added || changed)
-    notify_tray(tray_added ? NIM_MODIFY : NIM_ADD);
+  if (tray_window && (!tray_added || changed))
+    PostMessageW(tray_window, WM_WWM_TRAY_UPDATE, 0, 0);
+  LeaveCriticalSection(&tray_lock);
+}
+
+static void post_tray_command(UINT command) {
+  EnterCriticalSection(&tray_lock);
+  if (!tray_stopping)
+    PostMessageW(message_window, WM_WWM_TRAY_CMD, command, 0);
+  LeaveCriticalSection(&tray_lock);
 }
 
 static void tray_menu(HWND h) {
@@ -859,12 +904,14 @@ static void tray_menu(HWND h) {
   HMENU menu = CreatePopupMenu();
   if (!menu)
     return;
+  EnterCriticalSection(&tray_lock);
   AppendMenuW(menu, MF_GRAYED, 0, *tray_tip ? tray_tip : L"wwm");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, tray_paused ? MF_CHECKED : 0, 1001, L"Pause Tiling");
   AppendMenuW(menu, tray_anim_enabled ? MF_CHECKED : 0, 1002, L"Animations");
   AppendMenuW(menu, tray_autostart_enabled ? MF_CHECKED : 0, 1003,
               L"Start with Windows");
+  LeaveCriticalSection(&tray_lock);
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, 0, 1004, L"Reload Config");
   AppendMenuW(menu, 0, 1005, L"Reconcile Windows");
@@ -877,10 +924,17 @@ static void tray_menu(HWND h) {
   PostMessageW(h, WM_NULL, 0, 0);
   DestroyMenu(menu);
   if (cmd >= 1001 && cmd <= 1006)
-    enqueue((Event){0, 14, 0, cmd - 1000});
+    post_tray_command(cmd - 1000);
 }
 
-static LRESULT CALLBACK message_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+static LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+  if (msg == WM_WWM_TRAY_UPDATE) {
+    EnterCriticalSection(&tray_lock);
+    BOOL added = tray_added;
+    LeaveCriticalSection(&tray_lock);
+    notify_tray(added ? NIM_MODIFY : NIM_ADD);
+    return 0;
+  }
   if (msg_taskbar_created && msg == msg_taskbar_created) {
     notify_tray(NIM_ADD);
     return 0;
@@ -888,9 +942,59 @@ static LRESULT CALLBACK message_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
   if (msg == WM_WWM_TRAY) {
     UINT evt = (UINT)(l & 0xffff);
     if (evt == WM_LBUTTONDBLCLK)
-      enqueue((Event){0, 14, 0, 1});
+      post_tray_command(1);
     else if (evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU)
       tray_menu(h);
+    return 0;
+  }
+  if (msg == WM_CLOSE) {
+    PostQuitMessage(0);
+    return 0;
+  }
+  return DefWindowProcW(h, msg, w, l);
+}
+
+static DWORD WINAPI tray_main(void *unused) {
+  (void)unused;
+  WNDCLASSW wc = {0};
+  wc.hInstance = GetModuleHandleW(NULL);
+  wc.lpfnWndProc = tray_proc;
+  wc.lpszClassName = L"WwmTrayWindow";
+  RegisterClassW(&wc);
+  msg_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+  HWND h = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP,
+                           0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
+  EnterCriticalSection(&tray_lock);
+  tray_window = h;
+  BOOL run = h && !tray_stopping;
+  LeaveCriticalSection(&tray_lock);
+  if (run)
+    notify_tray(NIM_ADD);
+  SetEvent(tray_ready);
+  if (run) {
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+    notify_tray(NIM_DELETE);
+  }
+  EnterCriticalSection(&tray_lock);
+  tray_window = NULL;
+  LeaveCriticalSection(&tray_lock);
+  if (h)
+    DestroyWindow(h);
+  for (int i = 0; i < ARRAYSIZE(tray_icons); i++) {
+    if (tray_icons[i])
+      DestroyIcon(tray_icons[i]);
+    tray_icons[i] = NULL;
+  }
+  return 0;
+}
+
+static LRESULT CALLBACK message_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+  if (msg == WM_WWM_TRAY_CMD) {
+    enqueue((Event){0, 14, 0, (unsigned)w});
     return 0;
   }
   if (msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED ||
@@ -918,6 +1022,28 @@ static void release_record(Record *r) {
   }
   free(r);
 }
+static void stop_tray(void) {
+  if (!tray_ready)
+    return;
+  EnterCriticalSection(&tray_lock);
+  tray_stopping = TRUE;
+  if (tray_window) {
+    PostMessageW(tray_window, WM_CANCELMODE, 0, 0);
+    PostMessageW(tray_window, WM_CLOSE, 0, 0);
+  }
+  LeaveCriticalSection(&tray_lock);
+  // Never free resources still in use by a thread stalled in Explorer.
+  if (!tray_thread || WaitForSingleObject(tray_thread, 3000) == WAIT_OBJECT_0) {
+    if (tray_thread)
+      CloseHandle(tray_thread);
+    CloseHandle(tray_ready);
+    tray_thread = tray_ready = NULL;
+    tray_paused = tray_anim_enabled = tray_autostart_enabled = FALSE;
+    tray_tip[0] = 0;
+    DeleteCriticalSection(&tray_lock);
+  }
+}
+
 void wwm_win32_shutdown(void) {
   if (keyboard) {
     UnhookWindowsHookEx(keyboard);
@@ -938,16 +1064,7 @@ void wwm_win32_shutdown(void) {
     overlay = NULL;
     border_visible = FALSE;
   }
-  if (tray_added)
-    notify_tray(NIM_DELETE);
-  for (int i = 0; i < 2; i++) {
-    if (tray_icons[i])
-      DestroyIcon(tray_icons[i]);
-    tray_icons[i] = NULL;
-  }
-  tray_paused = tray_anim_enabled = tray_autostart_enabled = FALSE;
-  tray_tip[0] = 0;
-  msg_taskbar_created = 0;
+  stop_tray();
   if (message_window) {
     DestroyWindow(message_window);
     message_window = NULL;
@@ -964,10 +1081,11 @@ void wwm_win32_shutdown(void) {
   }
 }
 int wwm_win32_start(void) {
+  if (tray_thread)
+    return 0;
   instance_mutex = CreateMutexW(NULL, FALSE, lock_name);
   if (!instance_mutex || GetLastError() == ERROR_ALREADY_EXISTS)
     goto failed;
-  msg_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
   HINSTANCE inst = GetModuleHandleW(NULL);
   WNDCLASSW wc = {0};
   wc.hInstance = inst;
@@ -1003,7 +1121,21 @@ int wwm_win32_start(void) {
   keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, on_key, inst, 0);
   if (!keyboard)
     goto failed;
-  notify_tray(NIM_ADD);
+  tray_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+  if (!tray_ready)
+    goto failed;
+  InitializeCriticalSection(&tray_lock);
+  tray_stopping = FALSE;
+  tray_thread = CreateThread(NULL, 0, tray_main, NULL, 0, NULL);
+  if (!tray_thread)
+    goto failed;
+  if (WaitForSingleObject(tray_ready, 2000) == WAIT_OBJECT_0) {
+    EnterCriticalSection(&tray_lock);
+    BOOL created = tray_window != NULL;
+    LeaveCriticalSection(&tray_lock);
+    if (!created)
+      goto failed;
+  }
   AllowSetForegroundWindow(ASFW_ANY);
   return 1;
 failed:
