@@ -99,13 +99,12 @@ priv fn kind_id(kind: wwm_bar.SegmentKind) -> u32 {
         .Layout => 3
         .Mode => 4
         .Paused => 5
-        .StatusLive => 6
-        .Title => 7
-        .Cpu => 8
-        .Memory => 9
-        .Battery => 10
-        .Clock => 11
-        .Disconnected => 12
+        .Title => 6
+        .Cpu => 7
+        .Memory => 8
+        .Battery => 9
+        .Clock => 10
+        .Disconnected => 11
     }
 }
 

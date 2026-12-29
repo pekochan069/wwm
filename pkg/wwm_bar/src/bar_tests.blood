@@ -107,13 +107,20 @@ test "monitor local workspace badges focus titles fullscreen and widget switches
     assert items[2].kind == .WorkspaceEmpty && items[2].text == "D"
     assert items[3].kind == .Layout && items[3].text == "columns" && items[3].action == .CycleLayoutOnWorkspace("B")
     assert items[4].kind == .Mode && items[4].text == "RESIZE"
-    assert items[5].kind == .Paused && items[5].action == .TogglePause
+    assert items[5].kind == .Paused && items[5].text == "PAUSED" && items[5].action == .TogglePause
     assert items[6].zone == .Center && items[6].text == "editor — 문서"
     assert items[7].kind == .Cpu && items[10].kind == .Clock
     snap.paused = false
     snap.mode = "default"
     let live = build_monitor_bars(.Some(snap.clone()), [], c, sample())
-    assert live[1].segments[4].kind == .StatusLive && live[1].segments[4].action == .TogglePause
+    for bar in live {
+        for segment in bar.segments {
+            assert segment.text != "LIVE"
+            assert segment.kind != .Paused && segment.kind != .Mode
+        }
+    }
+    assert live[1].segments[3].kind == .Layout
+    assert live[1].segments[4].zone == .Center && live[1].segments[4].kind == .Title
     snap.mode = "resize"
     c.show_workspaces = false
     c.show_layout = false

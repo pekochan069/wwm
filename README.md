@@ -67,7 +67,9 @@ Keep `wwmbar.exe` beside `wwm.exe`. By default, wwm starts a native bar on each 
 
 wwm adds the DPI-scaled bar height to `bar_padding` while the managed bar runs or a `subscribe bar` client is connected. Fullscreen hides the bar on that monitor.
 
-Click a workspace to switch to it, the layout to cycle layouts or the status badge to pause or resume tiling. The bar also shows the key mode, focused app and title, CPU and memory usage, battery status when available, and date and time.
+Click a workspace to switch to it or the layout to cycle layouts. The `PAUSED` badge appears only when tiling is paused. Click it to resume tiling. The bar shows non-default key modes such as `RESIZE` and displays `wwm offline` when disconnected.
+
+The bar also shows the focused app and title, CPU and memory usage, battery status when available, and date and time.
 
 To run the bar separately, disable automatic startup and connect to the running daemon. Use `--foreground` to keep the console open.
 
