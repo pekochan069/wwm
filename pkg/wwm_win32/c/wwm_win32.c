@@ -131,9 +131,11 @@ int wwm_win32_spawn_background(const char *config, size_t len,
     else if (result == WAIT_TIMEOUT)
       code = -1;
     else if (result == WAIT_OBJECT_0 + 2) {
-      DWORD child;
-      if (GetExitCodeProcess(pi.hProcess, &child) && child)
+      DWORD child = 1;
+      if (GetExitCodeProcess(pi.hProcess, &child) && child >= 1 && child <= 255)
         code = (int)child;
+      else
+        code = 1;
     }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);

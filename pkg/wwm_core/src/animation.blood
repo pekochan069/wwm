@@ -1,8 +1,12 @@
 namespace wwm_core
 
+@derive(Copy, Eq, Show)
+pub enum AnimKind { Move, Open, Workspace }
+
 /// Per-window animation track for smooth transitions between rects.
 @derive(Copy, Eq, Show)
 pub struct WindowAnim {
+    pub kind: AnimKind
     pub window_id: u64
     pub start_rect: Rect
     pub target_rect: Rect
@@ -54,11 +58,16 @@ pub fn Animator.animate(mut a: Animator, window_id: u64, current: Rect, target: 
 
 pub fn Animator.animate_curve(mut a: Animator, window_id: u64, current: Rect, target: Rect,
     now_ms: u64, duration_ms: u32, curve: AnimationCurve) {
+    a.animate_kind(window_id, current, target, now_ms, duration_ms, curve, .Move)
+}
+
+priv fn Animator.animate_kind(mut a: Animator, window_id: u64, current: Rect, target: Rect,
+    now_ms: u64, duration_ms: u32, curve: AnimationCurve, kind: AnimKind) {
     if duration_ms == 0 {
         a.remove(window_id)
         return
     }
-    let next = WindowAnim { window_id, start_rect: current, target_rect: target, start_ms: now_ms, duration_ms, curve }
+    let next = WindowAnim { kind, window_id, start_rect: current, target_rect: target, start_ms: now_ms, duration_ms, curve }
     for i in 0..a.tracks.len() {
         if a.tracks[i].window_id == window_id {
             next.start_rect = eval_track(a.tracks[i], now_ms)
@@ -179,9 +188,14 @@ pub fn Animator.plan_transition(mut a: Animator, config: AnimationConfig, old_ta
     if config.duration_ms == 0 { a.tracks.clear() }
     let i: u64 = 0
     while i < a.tracks.len() {
-        let id = a.tracks[i].window_id
-        if placement_for(new_targets, id) is .Some(p) {
-            if p.visible {
+        let tr = a.tracks[i]
+        let enabled = match tr.kind {
+            .Move => config.window_move
+            .Open => config.window_open
+            .Workspace => config.workspace_switch
+        }
+        if placement_for(new_targets, tr.window_id) is .Some(p) {
+            if enabled && p.visible && (config.window_move || tr.target_rect == p.visible_rect) {
                 i += 1
                 continue
             }
@@ -195,24 +209,24 @@ pub fn Animator.plan_transition(mut a: Animator, config: AnimationConfig, old_ta
         let old = placement_for(old_targets, id)
         if old is .Some(p) {
             if p.visible {
-                if !config.window_move {
-                    a.remove(id)
-                } else if p.visible_rect != rect {
+                if config.window_move && p.visible_rect != rect {
                     a.animate_curve(id, p.visible_rect, rect, now_ms, config.duration_ms, config.curve)
                 }
                 continue
             }
         }
+        let kind: AnimKind = .Open
         let from = if old.is_none() && animate_new && config.window_open { open_start_rect(rect) } else { rect }
         if config.workspace_switch && ws_slide_dir != 0 {
             for area in work_areas {
                 if area.0 == id {
+                    kind = .Workspace
                     from = workspace_slide_start_rect(rect, area.1, ws_slide_dir, area.2)
                     break
                 }
             }
         }
-        if from != rect { a.animate_curve(id, from, rect, now_ms, config.duration_ms, config.curve) }
+        if from != rect { a.animate_kind(id, from, rect, now_ms, config.duration_ms, config.curve, kind) }
     }
     let .Some(nb) = new_border else {
         a.clear_border()
@@ -224,7 +238,8 @@ pub fn Animator.plan_transition(mut a: Animator, config: AnimationConfig, old_ta
     }
     if old_border is .Some(ob) {
         if ob.window_id != nb.window_id {
-            a.animate_border(nb, ob.rect, now_ms, config.border_duration_ms, config.curve)
+            let from = a.current_window_rect(ob.window_id, ob.rect, now_ms)
+            a.animate_border(nb, from, now_ms, config.border_duration_ms, config.curve)
             return
         }
     }
@@ -232,6 +247,10 @@ pub fn Animator.plan_transition(mut a: Animator, config: AnimationConfig, old_ta
         if bt.window_id != nb.window_id { a.clear_border() }
         else if bt.target_rect != nb.rect {
             a.animate_border(nb, bt.start_rect, now_ms, config.border_duration_ms, config.curve)
+        } else {
+            bt.color = nb.color
+            bt.width = nb.width
+            a.border_track = .Some(bt)
         }
     }
 }
@@ -245,7 +264,7 @@ priv fn placement_for(targets: Vec<WindowPlacement>, id: u64) -> Option<WindowPl
 
 pub fn Animator.animate_border(mut a: Animator, target: BorderTarget, from_rect: Rect, now_ms: u64,
     duration_ms: u32, curve: AnimationCurve) {
-    let start_rect = if a.border_track is .Some(bt) { bt.rect_at(now_ms) } else { from_rect }
+    let start_rect = a.current_border_rect(from_rect, now_ms)
     if duration_ms == 0 || start_rect == target.rect {
         a.clear_border()
         return
@@ -256,8 +275,17 @@ pub fn Animator.animate_border(mut a: Animator, target: BorderTarget, from_rect:
     })
 }
 
-priv fn BorderAnim.rect_at(bt: BorderAnim, now_ms: u64) -> Rect {
-    bt.start_rect.lerp_permille(bt.target_rect, progress(bt.start_ms, bt.duration_ms, bt.curve, now_ms))
+priv fn Animator.current_window_rect(a: Animator, id: u64, fallback: Rect, now_ms: u64) -> Rect {
+    for tr in a.tracks {
+        if tr.window_id == id { return eval_track(tr, now_ms) }
+    }
+    fallback
+}
+
+priv fn Animator.current_border_rect(a: Animator, fallback: Rect, now_ms: u64) -> Rect {
+    let .Some(bt) = a.border_track else { return fallback }
+    let dest = a.current_window_rect(bt.window_id, bt.target_rect, now_ms)
+    bt.start_rect.lerp_permille(dest, progress(bt.start_ms, bt.duration_ms, bt.curve, now_ms))
 }
 
 pub fn Animator.clear_border(mut a: Animator) {

@@ -313,11 +313,14 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, 
             "--dry-run" => dry = true
             "--init-config" => {
                 init = true
-                if i + 1 < args.len() && !args[i+1].starts_with("--") { i += 1; path = args[i].clone() }
+                if i + 1 < args.len() && !args[i+1].starts_with("-") { i += 1; path = args[i].clone() }
             }
             "--config" => {
                 i += 1
-                if i >= args.len() { return 2 }
+                if i >= args.len() || args[i].starts_with("-") {
+                    std.sys.Stdio.eprintln("wwm: invalid config path")
+                    return 2
+                }
                 path = args[i].clone()
                 explicit = true
             }
@@ -325,7 +328,9 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, 
         }
         i += 1
     }
-    if (dry && init) || (!autostart.is_empty() && (dry || init || probe)) {
+    if (init && (dry || probe || foreground || daemon)) ||
+        (probe && (dry || foreground || daemon)) ||
+        (!autostart.is_empty() && (dry || init || probe)) {
         std.sys.Stdio.eprintln("wwm: choose one command, see --help")
         return 2
     }
