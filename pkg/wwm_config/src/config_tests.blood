@@ -12,6 +12,21 @@ test "flip actions accept only one optional split target" {
     assert parse_action("flip horizontal extra").is_none()
 }
 
+test "flip shortcuts match the starter and example" {
+    let defaults = wwm_core.WmConfig.default_config()
+    assert defaults.keybinds.contains(wwm_core.KeybindConfig {
+        mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0x58 }, action: .Flip(.Horizontal)
+    })
+    assert defaults.keybinds.contains(wwm_core.KeybindConfig {
+        mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0x59 }, action: .Flip(.Vertical)
+    })
+    provide { std.sys.Host } {
+        let example = std.sys.Fs.read_text("wwm.example.toml")?
+        assert example.replace("\r\n", "\n") == default_toml()
+        assert parse(example)?.keybinds == defaults.keybinds
+    }
+}
+
 test "starter reproduces all default tables" {
     let c = parse(default_toml())?
     let defaults = wwm_core.WmConfig.default_config()
