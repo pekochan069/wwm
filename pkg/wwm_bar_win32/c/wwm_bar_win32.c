@@ -84,7 +84,6 @@ enum Kind {
   Layout,
   Mode,
   Paused,
-  StatusLive,
   Title,
   Cpu,
   Memory,
@@ -242,7 +241,7 @@ static int px(const Bar *bar, int value) { return MulDiv(value, bar->dpi, 96); }
 
 static BOOL semibold(unsigned kind) {
   return kind == WorkspaceActive || kind == Layout || kind == Mode ||
-         kind == Paused || kind == StatusLive || kind == Clock;
+         kind == Paused || kind == Clock;
 }
 
 static void clear_content(Bar *bar) {
@@ -283,8 +282,6 @@ static void layout(Bar *bar, const RawBar *raw) {
     SIZE size = {0};
     GetTextExtentPoint32W(dc, s->text, (int)wcslen(s->text), &size);
     s->width = size.cx + px(bar, s->zone == Right ? 10 : 16);
-    if (s->kind == StatusLive)
-      s->width += px(bar, 10);
     if (s->zone == Center)
       center_width += s->width + gap;
   }
@@ -345,7 +342,6 @@ static void draw_segment(HDC dc, const Bar *bar, const Segment *s, BOOL hover) {
     fg = t.bg;
     break;
   case WorkspaceOccupied:
-  case StatusLive:
     bg = t.border;
     break;
   case WorkspaceEmpty:
@@ -377,14 +373,6 @@ static void draw_segment(HDC dc, const Bar *bar, const Segment *s, BOOL hover) {
          (RECT){r.left + px(bar, 5), r.bottom - 2, r.right - px(bar, 5),
                 r.bottom},
          t.accent);
-  if (s->kind == StatusLive) {
-    int x = r.left + px(bar, 8), radius = px(bar, 3),
-        y = (r.top + r.bottom) / 2;
-    SetDCBrushColor(dc, color(t.accent));
-    SetDCPenColor(dc, color(t.accent));
-    Ellipse(dc, x, y - radius, x + 2 * radius, y + radius);
-    r.left += px(bar, 10);
-  }
   SelectObject(dc, semibold(s->kind) ? bar->bold : bar->normal);
   SetTextColor(dc, color(fg));
   InflateRect(&r, -px(bar, 3), 0);

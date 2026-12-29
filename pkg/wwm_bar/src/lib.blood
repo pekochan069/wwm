@@ -39,7 +39,7 @@ pub enum BarZone { Left, Center, Right }
 @derive(Copy, Eq, Show)
 pub enum SegmentKind {
     WorkspaceActive, WorkspaceOccupied, WorkspaceEmpty, Layout, Mode, Paused,
-    StatusLive, Title, Cpu, Memory, Battery, Clock, Disconnected
+    Title, Cpu, Memory, Battery, Clock, Disconnected
 }
 
 @derive(Eq, Show)
@@ -162,9 +162,8 @@ priv fn MonitorBar.desktop(mut bar: MonitorBar, s: BarSnapshot, monitor: u64, c:
     if c.show_mode && !s.mode.is_empty() && s.mode != "default" {
         bar.add(.Left, .Mode, std.text.ascii_upper_str(s.mode), .None)
     }
-    if c.show_paused {
-        if s.paused { bar.add(.Left, .Paused, "PAUSED", .TogglePause) }
-        else { bar.add(.Left, .StatusLive, "LIVE", .TogglePause) }
+    if c.show_paused && s.paused {
+        bar.add(.Left, .Paused, "PAUSED", .TogglePause)
     }
     if c.show_title && focus != 0 {
         for window in s.windows {
