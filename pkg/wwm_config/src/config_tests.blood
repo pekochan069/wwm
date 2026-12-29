@@ -1,5 +1,17 @@
 namespace wwm_config
 
+test "flip actions accept only one optional split target" {
+    assert parse_action("flip") == .Some(.Flip(.Parent))
+    assert parse_action("flip parent") == .Some(.Flip(.Parent))
+    assert parse_action("flip  root") == .Some(.Flip(.Root))
+    assert parse_action("flip horizontal") == .Some(.Flip(.Horizontal))
+    assert parse_action("flip\th") == .Some(.Flip(.Horizontal))
+    assert parse_action(" flip\t vertical ") == .Some(.Flip(.Vertical))
+    assert parse_action("flip v") == .Some(.Flip(.Vertical))
+    assert parse_action("flip diagonal").is_none()
+    assert parse_action("flip horizontal extra").is_none()
+}
+
 test "starter reproduces all default tables" {
     let c = parse(default_toml())?
     let defaults = wwm_core.WmConfig.default_config()

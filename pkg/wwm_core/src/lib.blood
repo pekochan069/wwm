@@ -128,6 +128,16 @@ pub enum FlipTarget {
     Vertical
 }
 
+pub fn FlipTarget.parse(s: str) -> Option<FlipTarget> {
+    match s {
+        "parent" => .Some(.Parent)
+        "root" => .Some(.Root)
+        "horizontal" | "h" => .Some(.Horizontal)
+        "vertical" | "v" => .Some(.Vertical)
+        _ => .None
+    }
+}
+
 @derive(Copy, Eq, Show)
 pub enum SplitAxis {
     Horizontal
