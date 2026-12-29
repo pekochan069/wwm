@@ -8,7 +8,7 @@ Package {
         windows: Link {
             c_sources: ["c/wwm_win32.c"]
             include_dirs: ["c"]
-            libs: ["user32", "dwmapi", "gdi32", "shcore", "kernel32", "advapi32"]
+            libs: ["user32", "dwmapi", "gdi32", "shcore", "kernel32", "advapi32", "shell32"]
         }
     }
 }

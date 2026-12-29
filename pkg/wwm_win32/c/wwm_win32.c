@@ -7,6 +7,164 @@
 #include <string.h>
 #include <wchar.h>
 #include <windows.h>
+#include <shellapi.h>
+#include <limits.h>
+
+
+#define PATH_CAP 32768
+static HANDLE instance_mutex;
+static const wchar_t lock_name[] = L"Local\\wwm.daemon.lock";
+static const wchar_t run_key[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+void wwm_win32_hide_console(void) {
+  HWND con = GetConsoleWindow();
+  if (con) {
+    ShowWindow(con, SW_HIDE);
+    FreeConsole();
+  }
+}
+
+int wwm_win32_is_running(void) {
+  HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, lock_name);
+  if (!m)
+    return 0;
+  CloseHandle(m);
+  return 1;
+}
+
+static BOOL wide(const char *s, size_t len, wchar_t *out, int cap) {
+  if (!len || len > INT_MAX)
+    return FALSE;
+  int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, (int)len, out,
+                              cap - 1);
+  out[n] = 0;
+  return n && !wmemchr(out, 0, n);
+}
+
+static BOOL module_path(wchar_t *exe) {
+  DWORD n = GetModuleFileNameW(NULL, exe, PATH_CAP);
+  return n && n < PATH_CAP;
+}
+
+static BOOL absolute_path(const char *path, size_t len, wchar_t *out) {
+  wchar_t input[PATH_CAP];
+  if (!wide(path, len, input, PATH_CAP) || wcschr(input, L'"'))
+    return FALSE;
+  DWORD n = GetFullPathNameW(input, PATH_CAP, out, NULL);
+  return n && n < PATH_CAP;
+}
+
+static int path_bytes(const wchar_t *path, char *buf, size_t cap) {
+  if (!cap || cap > INT_MAX)
+    return 0;
+  return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path,
+                             (int)wcslen(path), buf, (int)cap, NULL, NULL);
+}
+
+int wwm_win32_exe_dir(char *buf, size_t cap) {
+  wchar_t exe[PATH_CAP];
+  if (!module_path(exe))
+    return 0;
+  wchar_t *sep = wcsrchr(exe, L'\\');
+  if (!sep)
+    return 0;
+  *sep = 0;
+  return path_bytes(exe, buf, cap);
+}
+
+int wwm_win32_full_path(const char *path, size_t len, char *buf, size_t cap) {
+  wchar_t out[PATH_CAP];
+  return absolute_path(path, len, out) ? path_bytes(out, buf, cap) : 0;
+}
+
+static BOOL daemon_command(wchar_t *exe, wchar_t *cmd, const wchar_t *ready,
+                           const char *config, size_t len) {
+  wchar_t path[PATH_CAP] = {0};
+  if (!module_path(exe) || (len && !absolute_path(config, len, path)))
+    return FALSE;
+  int n = swprintf(cmd, PATH_CAP, L"\"%ls\" --daemon%ls%ls%ls%ls%ls%ls", exe,
+                   ready ? L" --ready-event \"" : L"", ready ? ready : L"",
+                   ready ? L"\"" : L"", len ? L" --config \"" : L"", path,
+                   len ? L"\"" : L"");
+  return n > 0 && n < PATH_CAP - 1;
+}
+
+int wwm_win32_spawn_background(const char *config, size_t len,
+                               unsigned explicit_config) {
+  wchar_t exe[PATH_CAP], cmd[PATH_CAP], name[96];
+  swprintf(name, ARRAYSIZE(name), L"Local\\wwm.ready.%lu.%llu",
+           GetCurrentProcessId(), GetTickCount64());
+  if (!daemon_command(exe, cmd, name, config, explicit_config ? len : 0))
+    return 1;
+  HANDLE ready = CreateEventW(NULL, TRUE, FALSE, name);
+  if (!ready)
+    return 1;
+  STARTUPINFOW si = {sizeof(si)};
+  si.dwFlags = STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  PROCESS_INFORMATION pi;
+  DWORD code = 1;
+  if (GetLastError() != ERROR_ALREADY_EXISTS &&
+      CreateProcessW(exe, cmd, NULL, NULL, FALSE,
+                     CREATE_NO_WINDOW | DETACHED_PROCESS, NULL, NULL, &si,
+                     &pi)) {
+    HANDLE waits[] = {ready, pi.hProcess};
+    DWORD result = WaitForMultipleObjects(2, waits, FALSE, 5000);
+    if (result == WAIT_OBJECT_0)
+      code = 0;
+    else if (result == WAIT_OBJECT_0 + 1 &&
+             (!GetExitCodeProcess(pi.hProcess, &code) || !code))
+      code = 1;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  }
+  CloseHandle(ready);
+  return (int)code;
+}
+
+void wwm_win32_signal_ready(const char *name, size_t len) {
+  wchar_t wname[256];
+  if (!wide(name, len, wname, ARRAYSIZE(wname)))
+    return;
+  HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, wname);
+  if (ready) {
+    SetEvent(ready);
+    CloseHandle(ready);
+  }
+}
+
+int wwm_win32_autostart_status(void) {
+  wchar_t value[PATH_CAP];
+  DWORD bytes = sizeof(value);
+  return RegGetValueW(HKEY_CURRENT_USER, run_key, L"wwm",
+                      RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL,
+                      value, &bytes) == ERROR_SUCCESS &&
+         bytes >= sizeof(wchar_t) && value[0];
+}
+
+int wwm_win32_autostart_set(unsigned enable, const char *config, size_t len) {
+  HKEY key;
+  LSTATUS result;
+  if (!enable) {
+    result = RegOpenKeyExW(HKEY_CURRENT_USER, run_key, 0, KEY_SET_VALUE, &key);
+    if (result != ERROR_SUCCESS)
+      return result == ERROR_FILE_NOT_FOUND;
+    result = RegDeleteValueW(key, L"wwm");
+    RegCloseKey(key);
+    return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;
+  }
+  wchar_t exe[PATH_CAP], cmd[PATH_CAP];
+  if (!daemon_command(exe, cmd, NULL, config, len))
+    return 0;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, run_key, 0, NULL, 0, KEY_SET_VALUE,
+                      NULL, &key, NULL) != ERROR_SUCCESS)
+    return 0;
+  result = RegSetValueExW(key, L"wwm", 0, REG_SZ, (BYTE *)cmd,
+                          (DWORD)((wcslen(cmd) + 1) * sizeof(wchar_t)));
+  RegCloseKey(key);
+  return result == ERROR_SUCCESS;
+}
 
 typedef uint64_t Id;
 typedef struct {
@@ -291,19 +449,21 @@ static LRESULT CALLBACK overlay_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
   }
   return DefWindowProcW(h, msg, w, l);
 }
-void wwm_win32_border(Id id, int width, unsigned rgb) {
+void wwm_win32_border_rect(Id id, int x, int y, int rw, int rh, int width,
+                           unsigned rgb, unsigned use_rect) {
+  BOOL supplied = use_rect && rw > 0 && rh > 0;
   if (!overlay)
     return;
   HWND h = hwnd(id);
   RECT r;
   if (!id || width <= 0 || !IsWindowVisible(h) || IsIconic(h) ||
-      !GetWindowRect(h, &r)) {
+      (!supplied && !GetWindowRect(h, &r))) {
     if (border_visible)
       ShowWindow(overlay, SW_HIDE);
     border_visible = FALSE;
     return;
   }
-  r = frame(h, r);
+  r = supplied ? (RECT){x, y, x + rw, y + rh} : frame(h, r);
   HWND prev = GetWindow(h, GW_HWNDPREV);
   BOOL topmost = (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
   BOOL was_topmost =
@@ -357,6 +517,10 @@ void wwm_win32_border(Id id, int width, unsigned rgb) {
     UpdateWindow(overlay);
   }
 }
+void wwm_win32_border(Id id, int width, unsigned rgb) {
+  wwm_win32_border_rect(id, 0, 0, 0, 0, width, rgb, 0);
+}
+
 static BOOL place(const Placement *p, HDWP *batch, unsigned method, BOOL dwm) {
   HWND h = hwnd(p->id);
   if (!IsWindow(h) || h == dragging || IsIconic(h))
@@ -604,7 +768,130 @@ void wwm_win32_keys(const Key *keys, size_t n) {
   if (key_count)
     memcpy(bindings, keys, key_count * sizeof(Key));
 }
+
+#define WM_WWM_TRAY (WM_APP + 1)
+#define TRAY_ICON_UID 1
+static UINT msg_taskbar_created;
+static HICON tray_icons[2];
+static BOOL tray_added, tray_paused, tray_anim_enabled, tray_autostart_enabled;
+static wchar_t tray_tip[128];
+
+static HICON create_tray_icon(BOOL paused) {
+  BITMAPINFO bi = {0};
+  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth = 32;
+  bi.bmiHeader.biHeight = -32;
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  DWORD *bits;
+  HBITMAP image =
+      CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+  if (!image)
+    return NULL;
+  for (int y = 0; y < 32; y++) {
+    for (int x = 0; x < 32; x++) {
+      int dx = min(x, 31 - x), dy = min(y, 31 - y);
+      DWORD pixel = dx + dy < 3 ? 0 : 0xff1a1b26;
+      if (dy >= 5 && x >= 5 && x < 16)
+        pixel = paused ? 0xffe0af68 : 0xff7aa2f7;
+      if (x >= 18 && x < 27 && dy >= 5 && dy < 15)
+        pixel = y < 16 ? (paused ? 0xff565f89 : 0xffc0caf5)
+                       : (paused ? 0xff414868 : 0xff565f89);
+      bits[32 * y + x] = pixel;
+    }
+  }
+  DWORD mask_bits[32] = {0};
+  HBITMAP mask = CreateBitmap(32, 32, 1, 1, mask_bits);
+  ICONINFO info = {TRUE, 0, 0, mask, image};
+  HICON icon = mask ? CreateIconIndirect(&info) : NULL;
+  if (mask)
+    DeleteObject(mask);
+  DeleteObject(image);
+  return icon;
+}
+
+static void notify_tray(DWORD action) {
+  if (!message_window)
+    return;
+  NOTIFYICONDATAW nid = {sizeof(nid)};
+  nid.hWnd = message_window;
+  nid.uID = TRAY_ICON_UID;
+  if (action != NIM_DELETE) {
+    HICON *icon = &tray_icons[tray_paused];
+    if (!*icon)
+      *icon = create_tray_icon(tray_paused);
+    if (!*icon)
+      return;
+    nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    nid.uCallbackMessage = WM_WWM_TRAY;
+    nid.hIcon = *icon;
+    lstrcpynW(nid.szTip, *tray_tip ? tray_tip : L"wwm", ARRAYSIZE(nid.szTip));
+  }
+  tray_added = Shell_NotifyIconW(action, &nid) && action != NIM_DELETE;
+}
+
+void wwm_win32_tray_update(unsigned paused, unsigned anim, unsigned autostart,
+                           const char *tip, size_t len) {
+  wchar_t next[128] = {0};
+  // At most three UTF-8 bytes per UTF-16 code unit.
+  size_t n = min(len, (size_t)381);
+  while (n < len && n && (tip[n] & 0xc0) == 0x80)
+    n--;
+  wchar_t decoded[382];
+  if (wide(tip, n, decoded, ARRAYSIZE(decoded)))
+    lstrcpynW(next, decoded, 128);
+  if (IS_HIGH_SURROGATE(next[126]))
+    next[126] = 0;
+  BOOL changed = tray_paused != !!paused || wcscmp(tray_tip, next);
+  tray_paused = !!paused;
+  tray_anim_enabled = !!anim;
+  tray_autostart_enabled = !!autostart;
+  lstrcpynW(tray_tip, next, ARRAYSIZE(tray_tip));
+  if (!tray_added || changed)
+    notify_tray(tray_added ? NIM_MODIFY : NIM_ADD);
+}
+
+static void tray_menu(HWND h) {
+  POINT pt;
+  if (!GetCursorPos(&pt))
+    return;
+  HMENU menu = CreatePopupMenu();
+  if (!menu)
+    return;
+  AppendMenuW(menu, MF_GRAYED, 0, *tray_tip ? tray_tip : L"wwm");
+  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  AppendMenuW(menu, tray_paused ? MF_CHECKED : 0, 1001, L"Pause Tiling");
+  AppendMenuW(menu, tray_anim_enabled ? MF_CHECKED : 0, 1002, L"Animations");
+  AppendMenuW(menu, tray_autostart_enabled ? MF_CHECKED : 0, 1003,
+              L"Start with Windows");
+  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  AppendMenuW(menu, 0, 1004, L"Reload Config");
+  AppendMenuW(menu, 0, 1005, L"Reconcile Windows");
+  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  AppendMenuW(menu, 0, 1006, L"Quit wwm");
+  SetForegroundWindow(h);
+  UINT cmd =
+      TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                       pt.x, pt.y, h, NULL);
+  PostMessageW(h, WM_NULL, 0, 0);
+  DestroyMenu(menu);
+  if (cmd >= 1001 && cmd <= 1006)
+    enqueue((Event){0, 14, 0, cmd - 1000});
+}
+
 static LRESULT CALLBACK message_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+  if (msg_taskbar_created && msg == msg_taskbar_created) {
+    notify_tray(NIM_ADD);
+    return 0;
+  }
+  if (msg == WM_WWM_TRAY) {
+    UINT evt = (UINT)(l & 0xffff);
+    if (evt == WM_LBUTTONDBLCLK)
+      enqueue((Event){0, 14, 0, 1});
+    else if (evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU)
+      tray_menu(h);
+    return 0;
+  }
   if (msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED ||
       msg == WM_SETTINGCHANGE || msg == WM_POWERBROADCAST)
     enqueue((Event){0, 12});
@@ -650,6 +937,16 @@ void wwm_win32_shutdown(void) {
     overlay = NULL;
     border_visible = FALSE;
   }
+  if (tray_added)
+    notify_tray(NIM_DELETE);
+  for (int i = 0; i < 2; i++) {
+    if (tray_icons[i])
+      DestroyIcon(tray_icons[i]);
+    tray_icons[i] = NULL;
+  }
+  tray_paused = tray_anim_enabled = tray_autostart_enabled = FALSE;
+  tray_tip[0] = 0;
+  msg_taskbar_created = 0;
   if (message_window) {
     DestroyWindow(message_window);
     message_window = NULL;
@@ -660,8 +957,16 @@ void wwm_win32_shutdown(void) {
     CloseHandle(stopped);
     stopped = NULL;
   }
+  if (instance_mutex) {
+    CloseHandle(instance_mutex);
+    instance_mutex = NULL;
+  }
 }
 int wwm_win32_start(void) {
+  instance_mutex = CreateMutexW(NULL, FALSE, lock_name);
+  if (!instance_mutex || GetLastError() == ERROR_ALREADY_EXISTS)
+    goto failed;
+  msg_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
   HINSTANCE inst = GetModuleHandleW(NULL);
   WNDCLASSW wc = {0};
   wc.hInstance = inst;
@@ -680,7 +985,7 @@ int wwm_win32_start(void) {
   SetLayeredWindowAttributes(overlay, 0, 255, LWA_ALPHA);
   stopped = CreateEventW(NULL, TRUE, FALSE, NULL);
   if (!overlay || !message_window || !stopped ||
-      !SetConsoleCtrlHandler(control, TRUE))
+      (GetConsoleWindow() && !SetConsoleCtrlHandler(control, TRUE)))
     goto failed;
   DWORD ranges[][2] = {{EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND},
                        {EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND},
@@ -697,6 +1002,7 @@ int wwm_win32_start(void) {
   keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, on_key, inst, 0);
   if (!keyboard)
     goto failed;
+  notify_tray(NIM_ADD);
   AllowSetForegroundWindow(ASFW_ANY);
   return 1;
 failed:
