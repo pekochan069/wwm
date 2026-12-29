@@ -1,0 +1,178 @@
+namespace wwm_ipc
+
+@derive(std.Json)
+pub struct Request { pub command: str }
+
+pub fn request_line(command: str) -> str {
+    let body = std.json.encode(Request { command: command.clone() })
+    "$body\n"
+}
+
+pub struct Reply {
+    pub body: str
+    pub subscribe: bool
+    pub action: Option<wwm_core.Action>
+}
+
+pub fn route(s: wwm_core.WmState, line: str) -> Reply {
+    let r = Reply { body: "{\"error\":\"invalid request\"}", subscribe: false, action: .None }
+    let req: Request = std.json.decode(line) catch { std.json.Bad { .. } => return r }
+    let cmd = req.command.trim()
+    if cmd == "ping" { r.body = "{\"pong\":true}" }
+    else if cmd == "subscribe" { r.subscribe = true; r.body = s.json("state") }
+    else if cmd == "query" { r.body = s.json("state") }
+    else if cmd.starts_with("query ") {
+        let name = cmd[6..cmd.len()].trim()
+        if name == "state" || name == "windows" || name == "workspaces" || name == "monitors" {
+            r.body = s.json(name)
+        }
+    } else {
+        if cmd == "reload" || cmd == "reconcile" { r.action = wwm_config.parse_action(cmd) }
+        if cmd.starts_with("dispatch ") { r.action = wwm_config.parse_action(cmd[9..cmd.len()]) }
+        if r.action.is_some() { r.body = "{\"ok\":true}" }
+    }
+    r
+}
+
+priv fn address(port: u16) -> std.sys.SocketAddr {
+    .V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }
+}
+
+// Each raw descriptor belongs exclusively to its slot until close.
+priv struct Peer {
+    raw: i32
+    input: std.bytes.Bytes
+    output: std.bytes.Bytes
+    sent: u64
+    subscribed: bool
+    answered: bool
+    idle: u32
+}
+
+pub struct Server {
+    priv listener: i32
+    priv peers: Vec<Peer>
+}
+
+pub fn Server.open(port: u16) -> Server needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.listen(address(port), std.sys.ListenOptions { reuse_addr: false })?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    Server { listener: std.os.into_raw(move fd), peers: [] }
+}
+
+pub fn Server.close(mut server: Server) needs { std.sys.Net } {
+    if server.listener < 0 { return }
+    std.sys.Net.close_quiet(std.os.from_raw(server.listener))
+    server.listener = -1
+    for peer in server.peers { std.sys.Net.close_quiet(std.os.from_raw(peer.raw)) }
+    server.peers.clear()
+}
+
+priv fn Peer.step(mut p: Peer, s: wwm_core.WmState, mut actions: Vec<wwm_core.Action>) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(p.raw)
+    defer { let _ = std.os.into_raw(move fd) }
+    if !p.answered || p.subscribed {
+        let n = std.sys.Net.recv_upto(fd, mut p.input, 4096) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => 5000
+            std.sys.IoError { .. } => return false
+        }
+        if n == 0 || p.input.len() > 16384 { return false }
+        if n != 5000 {
+            if p.subscribed { return false }
+            let bytes = p.input.view_of()
+            for i in 0..bytes.len() {
+                if bytes[i] == 10 {
+                    let line = std.text.from_utf8_slice(bytes[0..i]) catch { std.Malformed { .. } => return false }
+                    let reply = route(s, line)
+                    p.output.push_str(reply.body)
+                    p.output.push_byte(10)
+                    p.answered = true
+                    p.subscribed = reply.subscribe
+                    if reply.action is .Some(a) { actions.push(a.clone()) }
+                    break
+                }
+            }
+        }
+    }
+    if p.output.len() > 1048576 { return false }
+    if p.sent < p.output.len() {
+        let written = std.sys.Net.send_from(fd, p.output, p.sent) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => 0
+            std.sys.IoError { .. } => return false
+        }
+        p.sent += written
+        if p.sent == p.output.len() {
+            p.output.clear()
+            p.sent = 0
+            if !p.subscribed { return false }
+        }
+    }
+    if !p.subscribed { p.idle += 1 }
+    p.idle < 600
+}
+
+pub fn Server.poll(mut server: Server, s: wwm_core.WmState) -> Vec<wwm_core.Action> needs { std.sys.Net } {
+    let actions: Vec<wwm_core.Action> = []
+    let listener = std.os.from_raw(server.listener)
+    defer { let _ = std.os.into_raw(move listener) }
+    if server.peers.len() < 64 {
+        let incoming = try { std.os.into_raw(std.sys.Net.accept_nonblocking(listener)?) }
+        if incoming is .Ok(fd) {
+            server.peers.push(Peer { raw: fd, input: std.bytes.Bytes.new(),
+                output: std.bytes.Bytes.new(), sent: 0, subscribed: false, answered: false, idle: 0 })
+        }
+    }
+    let i: u64 = 0
+    while i < server.peers.len() {
+        if server.peers[i].step(s, mut actions) { i += 1 }
+        else {
+            std.sys.Net.close_quiet(std.os.from_raw(server.peers[i].raw))
+            let _ = server.peers.try_remove(i)
+        }
+    }
+    actions
+}
+
+pub fn Server.publish(mut server: Server, events: Vec<wwm_core.WmEvent>) {
+    for e in events {
+        let line = e.json()
+        for p in mut server.peers {
+            if p.subscribed && p.output.len() <= 1048576 {
+                p.output.push_str(line)
+                p.output.push_byte(10)
+            }
+        }
+    }
+}
+
+pub fn client(port: u16, command: str) -> u8 needs { std.sys.Net, std.sys.Stdio } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(address(port), .None)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, std.bytes.of_str(request_line(command)))?
+    let buf = std.bytes.Bytes.new()
+    while std.sys.Net.recv(fd, mut buf)? > 0 {
+        let bytes = buf.view_of()
+        let offset: u64 = 0
+        for i in 0..bytes.len() {
+            if bytes[i] == 10 {
+                let line = std.text.from_utf8_slice(bytes[offset..i+1]) catch { std.Malformed { .. } => return 2 }
+                std.sys.Stdio.write_out(line)?
+                if line.starts_with("{\"error\"") { return 2 }
+                if command != "subscribe" { return 0 }
+                offset = i + 1
+            }
+        }
+        let next = std.bytes.Bytes.new()
+        next.push_bytes(bytes[offset..bytes.len()])
+        buf = next
+        if buf.len() > 1048576 { return 2 }
+    }
+    1
+}
+
+pub fn Server.port(server: Server) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.os.from_raw(server.listener)
+    defer { let _ = std.os.into_raw(move fd) }
+    std.sys.Net.local_port(fd)?
+}

@@ -1,0 +1,8 @@
+Package {
+    name: "wwmctl"
+    entry: "wwmctl.main"
+    deps: [
+        Dep { name: "wwm_core" }
+        Dep { name: "wwm_ipc" }
+    ]
+}

@@ -1,0 +1,11 @@
+# Blood local store & build artifacts
+.blood/
+*.exe
+*.dll
+*.pdb
+*.obj
+*.lib
+
+# Local user config & logs
+wwm.toml
+*.log

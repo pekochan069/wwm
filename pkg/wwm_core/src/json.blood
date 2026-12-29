@@ -1,0 +1,121 @@
+namespace wwm_core
+
+pub fn WmEvent.json(e: WmEvent) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    match e {
+        .WorkspaceFocused { workspace, monitor_id } => {
+            w.field_str("event", "WorkspaceFocused")
+            w.field("workspace", workspace)
+            w.field("monitor_id", monitor_id)
+        }
+        .WindowFocused { window_id, title, exe_name, workspace } => {
+            w.field_str("event", "WindowFocused")
+            w.field("window_id", window_id)
+            w.field("title", title)
+            w.field("exe_name", exe_name)
+            w.field("workspace", workspace)
+        }
+        .WindowManaged { window_id, workspace } => {
+            w.field_str("event", "WindowManaged")
+            w.field("window_id", window_id)
+            w.field("workspace", workspace)
+        }
+        .WindowUnmanaged { window_id } => {
+            w.field_str("event", "WindowUnmanaged")
+            w.field("window_id", window_id)
+        }
+        .LayoutChanged { workspace, layout } => {
+            w.field_str("event", "LayoutChanged")
+            w.field("workspace", workspace)
+            w.field("layout", layout.name())
+        }
+        .ModeChanged { mode } => {
+            w.field_str("event", "ModeChanged")
+            w.field("mode", mode)
+        }
+        .MonitorsChanged { count } => {
+            w.field_str("event", "MonitorsChanged")
+            w.field("count", count)
+        }
+        .ConfigReloaded => {
+            w.field_str("event", "ConfigReloaded")
+
+        }
+    }
+    w.end_object()
+    w.finish()
+}
+
+priv fn geometry(mut w: std.json.Writer, r: Rect) {
+    w.begin_object()
+    w.field("x", r.x)
+    w.field("y", r.y)
+    w.field("width", r.w)
+    w.field("height", r.h)
+    w.end_object()
+}
+
+pub fn WmState.json(s: WmState, query: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    if query == "state" {
+        w.field_str("mode", s.mode)
+        w.field_str("workspace", s.workspaces[s.current].name)
+        w.field_u64("focus", s.workspaces[s.current].focus())
+    }
+    if query == "state" || query == "monitors" {
+        w.key("monitors")
+        w.begin_array()
+        for m in s.monitors {
+            w.begin_object()
+            w.field_u64("id", m.id)
+            w.field_str("name", m.name)
+            w.field("dpi", m.dpi)
+            w.field_bool("primary", m.is_primary)
+            w.key("bounds")
+            geometry(mut w, m.bounds)
+            w.key("work_area")
+            geometry(mut w, m.work_area)
+            w.end_object()
+        }
+        w.end_array()
+    }
+    if query == "state" || query == "workspaces" {
+        w.key("workspaces")
+        w.begin_array()
+        for ws in s.workspaces {
+            w.begin_object()
+            w.field_str("name", ws.name)
+            w.field_str("layout", ws.layout.name())
+            w.field_u64("monitor", ws.monitor)
+            w.field_bool("active", ws.active)
+            w.field_bool("keep_alive", ws.keep_alive)
+            w.field_u64("focus", ws.focus())
+            w.field_u64("fullscreen", ws.fullscreen)
+            w.field("floating", ws.floating)
+            w.end_object()
+        }
+        w.end_array()
+    }
+    if query == "state" || query == "windows" {
+        w.key("windows")
+        w.begin_array()
+        for a in s.windows {
+            w.begin_object()
+            w.field_u64("id", a.info.id)
+            w.field_str("title", a.info.title)
+            w.field_str("exe", a.info.exe_name)
+            w.field_str("class", a.info.class_name)
+            w.field_str("workspace", s.workspaces[a.ws].name)
+            w.field_bool("floating", a.floating)
+            w.field_bool("minimized", a.info.is_minimized)
+            w.key("rect")
+            geometry(mut w, a.info.rect)
+            w.end_object()
+        }
+        w.end_array()
+    }
+    w.end_object()
+    w.finish()
+}

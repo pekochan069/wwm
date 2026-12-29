@@ -1,0 +1,14 @@
+Package {
+    name: "wwm_win32"
+    deps: [
+        Dep { name: "wwm_core" }
+    ]
+    ffi: Ffi {
+        symbols: ["wwm_win32_*"]
+        windows: Link {
+            c_sources: ["c/wwm_win32.c"]
+            include_dirs: ["c"]
+            libs: ["user32", "dwmapi", "gdi32", "shcore", "kernel32", "advapi32"]
+        }
+    }
+}

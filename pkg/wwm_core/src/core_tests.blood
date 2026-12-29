@@ -1,0 +1,352 @@
+namespace wwm_core
+
+priv fn monitor(id: u64, x: i32, dpi: u32) -> MonitorInfo {
+    let bounds = Rect.new(x, 0, 1600, 900)
+    MonitorInfo { id, name: "display$id", bounds, work_area: bounds, dpi, is_primary: x == 0 }
+}
+
+test "tree clamps, balances, swaps and compacts nested splits" {
+    let t = Tree.new()
+    let c = WmConfig.default_config()
+    let area = Rect.new(0, 0, 1000, 800)
+    t.insert(1, 0, true)
+    t.insert(2, 1, true)
+    t.pending = .Some(.Vertical)
+    t.insert(3, 2, true)
+    let tiles = t.layout(area, 96, .Tree, c)
+    assert tiles[2].rect.y == 404
+    assert find_neighbor(tiles, 3, .Up) == .Some(2)
+    t.resize(1, .Right, 5000)
+    assert t.layout(area, 96, .Tree, c)[1].rect.w == 80
+    t.balance()
+    t.swap(1, 2)
+    assert t.layout(area, 96, .Tree, c)[0].id == 2
+    t.remove(2)
+    assert t.nodes.len() == 3
+    assert t.layout(area, 96, .Tree, c)[1].id == 3
+    t.remove(1)
+    assert t.nodes.len() == 1
+    t.remove(3)
+    assert t.nodes.is_empty()
+}
+
+test "five layouts conserve pixels at 150 percent" {
+    let t = Tree.new()
+    let c = WmConfig.default_config()
+    c.bar_padding.top = 10
+    for i in 1..=4 { t.insert(i, i - 1, true) }
+    let kinds: Vec<LayoutKind> = [.Tree, .Columns, .MasterStack, .Dwindle, .Monocle]
+    for kind in kinds {
+        let tiles = t.layout(Rect.new(-1601, 0, 1601, 900), 144, kind, c)
+        assert tiles.len() == 4
+        assert tiles[0].rect.x == -1589
+        assert tiles[0].rect.y == 27
+        assert tiles[3].rect.right() == -12
+        assert tiles[3].rect.bottom() == 888
+        if kind == .Monocle { assert tiles[0].rect == tiles[3].rect }
+        else { assert tiles[1].rect.x - tiles[0].rect.right() == 12 }
+    }
+}
+
+test "workspace survives device loss, minimize and restore" {
+    let s = WmState.new(WmConfig.default_config())
+    let both: Vec<MonitorInfo> = [monitor(2, 0, 96), monitor(1, -1600, 144)]
+    let _ = s.on_monitors_changed(both)
+    let a = WindowInfo.default_normal(7, "文", "app", 1)
+    assert s.on_window_shown(a).placements[0].visible_rect.x == -1588
+    assert s.on_monitors_changed([monitor(2, 0, 96)]).placements[0].visible_rect.x == 8
+    assert s.on_monitors_changed(both).placements[0].visible_rect.x == -1588
+    assert s.on_window_minimized(7).placements.is_empty()
+    assert s.on_window_restored(a).placements.len() == 1
+    let _ = s.dispatch_action(.ToggleFloating)
+    assert s.windows[0].floating
+    assert s.dispatch_action(.ToggleFullscreen).placements[0].visible_rect.w == 1600
+    assert s.json("state").contains("fullscreen")
+    assert !s.drain_events().is_empty()
+    assert s.drain_events().is_empty()
+    assert s.reconcile([]).placements.is_empty()
+}
+
+test "mode bindings only fire in current mode" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let _ = s.on_key_pressed(KeyStroke { mods: MOD_ALT, vk: 82 })
+    assert s.mode == "resize"
+    let _ = s.on_key_pressed(KeyStroke { mods: 0, vk: 27 })
+    assert s.mode == "default"
+    let _ = s.dispatch_action(.EnterMode("custom"))
+    assert !s.on_key_pressed(KeyStroke { mods: MOD_ALT | MOD_SHIFT, vk: 69 }).quit_requested
+}
+
+test "cloaked UWP, tool windows, popup and user rules" {
+    let info = WindowInfo.default_normal(1, "abc", "test.exe", 1)
+    info.is_cloaked = true
+    assert !classify_window(info, []).manage
+    info.is_cloaked = false
+    info.is_tool_window = true
+    assert !classify_window(info, []).manage
+    info.is_tool_window = false
+    info.is_popup = true
+    assert classify_window(info, []).initial_state == .Floating
+    let r = WindowRule.empty("ignore")
+    r.exe = .Some("Te*t.exe")
+    r.ignore = true
+    assert !classify_window(info, [r]).manage
+}
+
+test "animation retargets from interpolated position" {
+    let a = Animator.new()
+    let start = Rect.new(0, 0, 10, 10)
+    let end = Rect.new(800, 0, 10, 10)
+    a.animate(1, start, end, 0, 100)
+    let mid = a.tick(50)
+    let (_, r) = mid[0]
+    assert r.x == 700
+    a.animate(1, end, start, 50, 100)
+    assert a.tick(50) == mid
+    let _ = a.tick(150)
+    assert !a.is_active()
+}
+
+test "crowded columns retain positive rectangles on narrow screens" {
+    let t = Tree.new()
+    for i in 1..=12 { t.insert(i, i - 1, true) }
+    let c = WmConfig.default_config()
+    let tiles = t.layout(Rect.new(0, 0, 34, 500), 96, .Columns, c)
+    for tile in tiles { assert tile.rect.is_valid(); assert tile.rect.right() <= 26 }
+}
+
+test "monitor reattachment restores active workspace and focused window history" {
+    let s = WmState.new(WmConfig.default_config())
+    let both: Vec<MonitorInfo> = [monitor(1, -1600, 120), monitor(2, 0, 96)]
+    let _ = s.on_monitors_changed(both)
+    let _ = s.dispatch_action(.FocusWorkspace("8"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(31, "A", "a", 2))
+    let _ = s.on_window_shown(WindowInfo.default_normal(32, "B", "b", 2))
+    let _ = s.on_window_focused(31)
+    let _ = s.on_window_destroyed(31)
+    assert s.workspaces[s.current].focus() == 32
+    let _ = s.dispatch_action(.FocusMonitor(.Left))
+    let _ = s.on_monitors_changed([monitor(1, -1600, 120)])
+    let p = s.on_monitors_changed(both)
+    assert p.placements[0].visible
+    assert p.placements[0].visible_rect.x == 8
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
+    assert s.workspaces[s.current].name == "8"
+    let _ = s.dispatch_action(.MoveAndFollowWorkspace("2"))
+    assert s.workspaces[s.current].focus() == 32
+    assert s.plan().placements[0].visible_rect.x == -1590
+}
+
+test "empty transient workspace resets while persistent layout survives" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let _ = s.dispatch_action(.SetLayout(.Monocle))
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    let _ = s.dispatch_action(.SetLayout(.Columns))
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    assert s.workspaces[s.current].layout == .Monocle
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    assert s.workspaces[s.current].layout == .Tree
+}
+
+test "JSON preserves escaped window titles and event metadata" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let title = "한글 \"quote\"\n"
+    let _ = s.on_window_shown(WindowInfo.default_normal(81, title, "app.exe", 1))
+    let _ = s.on_window_focused(81)
+    let events = s.drain_events()
+    let json = events[events.len() - 1].json()
+    let bytes = std.bytes.of_str(json)
+    let cursor = std.json.Cursor.new(bytes)
+    assert cursor.field("title")?.as_str()? == title
+    assert cursor.field("window_id")?.as_u64()? == 81
+    let snapshot = std.bytes.of_str(s.json("state"))
+    assert std.json.Cursor.new(snapshot).field("focus")?.as_u64()? == 81
+}
+
+test "hot reload reclassifies matching hidden windows in place" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let _ = s.on_window_shown(WindowInfo.default_normal(99, "editor", "edit.exe", 1))
+    let _ = s.dispatch_action(.MoveToWorkspace("2"))
+    let c = WmConfig.default_config()
+    let r = WindowRule.empty("float")
+    r.exe = .Some("edit.exe")
+    r.floating = true
+    c.rules.push(r)
+    let p = s.reload(move c)
+    assert s.windows[0].floating
+    assert !p.placements[0].visible
+    assert s.workspaces[s.windows[0].ws].name == "2"
+}
+
+test "repeated nonsequential removal preserves reachable leaves" (seed: u64) {
+    let t = Tree.new()
+    let c = WmConfig.default_config()
+    let ids: Vec<u64> = []
+    for i in 1..=18 {
+        t.insert(i, (seed + 3) % i, true)
+        ids.push(i)
+    }
+    assert ids.len() == 18
+    while !ids.is_empty() {
+        let pos = (seed + ids.len() * 7 + 3) % ids.len()
+        let id = ids[pos]
+        t.remove(id)
+        let _ = ids.try_remove(pos)
+        let tiles = t.layout(Rect.new(-100, 0, 1920, 1080), 120, .Tree, c)
+        assert tiles.len() == ids.len()
+        for tile in tiles { assert ids.contains(tile.id); assert tile.rect.is_valid() }
+        if !ids.is_empty() { assert t.nodes.len() == 2 * ids.len() - 1 }
+    }
+}
+
+test "either pane moves a divider both ways and prefers its directional edge" {
+    let t = Tree.new()
+    let c = WmConfig.default_config()
+    let area = Rect.new(0, 0, 1600, 900)
+    t.insert(1, 0, false)
+    t.insert(2, 1, false)
+    let base = t.layout(area, 96, .Tree, c)[0].rect.w
+    for id in 1..=2 {
+        t.resize(id, .Left, 40)
+        assert t.layout(area, 96, .Tree, c)[0].rect.w < base
+        t.resize(id, .Right, 40)
+        assert t.layout(area, 96, .Tree, c)[0].rect.w == base
+        t.resize(id, .Right, 40)
+        assert t.layout(area, 96, .Tree, c)[0].rect.w > base
+        t.resize(id, .Left, 40)
+    }
+    t.insert(3, 1, false)
+    let _ = t.layout(area, 96, .Tree, c)
+    t.resize(3, .Right, 40)
+    assert t.nodes[0].ratio > 500
+    assert t.nodes[1].ratio == 500
+}
+
+priv fn two_panes() -> WmState {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "app", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(2, "B", "app", 1))
+    s
+}
+
+test "master stack divider is local and balance restores the reloaded default" {
+    let s = two_panes()
+    let base = s.dispatch_action(.SetLayout(.MasterStack)).placements[0].visible_rect.w
+    let p = s.dispatch_action(.Resize { dir: .Right, delta_px: 40 })
+    assert p.placements[0].visible_rect.w > base
+    let _ = s.dispatch_action(.Resize { dir: .Left, delta_px: 10000 })
+    assert s.workspaces[0].master_ratio == 150
+    let c = WmConfig.default_config()
+    c.master_ratio_permille = 620
+    let _ = s.reload(move c)
+    assert s.workspaces[0].master_ratio == 150
+    assert s.workspaces[1].master_ratio == 620
+    let _ = s.dispatch_action(.BalanceTree)
+    assert s.workspaces[0].master_ratio == 620
+}
+
+test "monocle cycles in tile order and raises the local focus on both monitors" {
+    let s = two_panes()
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "C", "app", 1))
+    let _ = s.dispatch_action(.SetLayout(.Monocle))
+    assert s.dispatch_action(.FocusDir(.Right)).focus_window == .Some(1)
+    assert s.dispatch_action(.FocusDir(.Up)).focus_window == .Some(3)
+    assert s.dispatch_action(.FocusDir(.Left)).focus_window == .Some(2)
+    assert s.dispatch_action(.FocusDir(.Down)).focus_window == .Some(3)
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
+    let _ = s.on_window_shown(WindowInfo.default_normal(4, "D", "app", 2))
+    let _ = s.dispatch_action(.SetLayout(.Monocle))
+    let p = s.dispatch_action(.FocusMonitor(.Left))
+    assert !p.placements[0].raise
+    assert p.placements[2].raise
+    assert p.placements[3].raise
+}
+
+test "floating windows stack above later tiles except in fullscreen" {
+    let s = two_panes()
+    let _ = s.dispatch_action(.ToggleFloating)
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "C", "app", 1))
+    let _ = s.on_window_focused(3)
+    let p = s.dispatch_action(.SetLayout(.MasterStack))
+    assert p.placements[0].window_id == 1
+    assert p.placements[1].window_id == 3
+    assert p.placements[2].window_id == 2
+    assert p.placements[2].visible && p.placements[2].raise
+    let m = s.dispatch_action(.SetLayout(.Monocle))
+    assert m.placements[1].raise && m.placements[2].raise
+    let f = s.dispatch_action(.ToggleFullscreen)
+    assert f.placements[1].visible && f.placements[1].raise
+    assert !f.placements[2].visible && !f.placements[2].raise
+}
+
+test "floating and tiled windows participate in directional focus" {
+    let s = two_panes()
+    let _ = s.dispatch_action(.ToggleFloating)
+    let b = s.windows[1].info.clone()
+    b.rect = Rect.new(1200, 350, 200, 200)
+    assert s.on_window_moved_sized(b).placements[1].raise
+    assert s.dispatch_action(.FocusDir(.Left)).focus_window == .Some(1)
+    assert s.dispatch_action(.FocusDir(.Right)).focus_window == .Some(2)
+}
+
+test "focus handoff follows history only when the current focus disappears" {
+    let s = two_panes()
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "C", "app", 1))
+    let _ = s.on_window_focused(1)
+    assert s.on_window_destroyed(1).focus_window == .Some(3)
+    assert s.on_window_minimized(3).focus_window == .Some(2)
+    assert s.on_window_destroyed(3).focus_window.is_none()
+    assert s.on_window_destroyed(2).focus_window.is_none()
+}
+
+test "monitor actions at an edge or missing active workspace are no-ops" {
+    let s = two_panes()
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    for ws in mut s.workspaces { if ws.monitor == 1 { ws.active = false } }
+    let _ = s.drain_events()
+    for d in [Direction.Up, Direction.Right] {
+        let _ = s.dispatch_action(.FocusMonitor(d))
+        let _ = s.dispatch_action(.MoveWindowToMonitor(d))
+        let _ = s.dispatch_action(.MoveWorkspaceToMonitor(d))
+        let _ = s.dispatch_action(.FocusDir(d))
+    }
+    assert s.drain_events().is_empty()
+    assert s.current == 0
+    assert s.windows[1].ws == 0
+    assert s.workspaces[0].monitor == 0
+}
+
+test "mouse drops use the destination tile before insertion and preserve floating geometry" {
+    let s = two_panes()
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "C", "app", 2))
+    let b = s.windows[1].info.clone()
+    b.rect = Rect.new(2700, 300, 200, 200)
+    let p = s.on_window_moved_sized(b)
+    assert s.windows[1].ws == s.windows[2].ws
+    assert s.current == s.windows[1].ws
+    assert p.placements[1].visible_rect.x < p.placements[2].visible_rect.x
+    let _ = s.dispatch_action(.ToggleFloating)
+    b.rect = Rect.new(100, 200, 300, 400)
+    let _ = s.on_window_moved_sized(b)
+    assert s.windows[1].ws == s.windows[0].ws
+    assert s.windows[1].floating
+    assert s.windows[1].saved == b.rect
+}
+
+test "stacked monitors sort by y then id at equal x" {
+    let s = WmState.new(WmConfig.default_config())
+    let upper = monitor(3, 0, 96)
+    upper.bounds.y = -900
+    upper.work_area = upper.bounds
+    let _ = s.on_monitors_changed([monitor(2, 0, 96), monitor(1, 0, 96), upper])
+    assert s.monitors[0].id == 3
+    assert s.monitors[1].id == 1
+    assert s.monitors[2].id == 2
+}

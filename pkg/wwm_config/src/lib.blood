@@ -1,0 +1,325 @@
+namespace wwm_config
+
+@derive(Eq, Show)
+pub struct ConfigError {
+    pub line: u64
+    pub message: str
+}
+
+priv fn invalid(line: u64, item: str) -> ConfigError {
+    ConfigError { line, message: "invalid or unknown $item" }
+}
+
+pub fn parse_color(s: str) -> Option<u32> {
+    if s.len() != 7 || !s.starts_with("#") { return .None }
+    let n: u32 = 0
+    for i in 1..7 {
+        let b = s.byte(i)
+        let digit = if b >= '0' && b <= '9' { b - '0' }
+            else if b >= 'a' && b <= 'f' { b - 'a' + 10 }
+            else if b >= 'A' && b <= 'F' { b - 'A' + 10 }
+            else { return .None }
+        n = n * 16 + digit.to_u32()
+    }
+    .Some(n)
+}
+
+pub fn parse_key(s: str) -> Option<wwm_core.KeyStroke> {
+    let parts = s.split("+")
+    let mods: u32 = 0
+    for i in 0..parts.len() {
+        let part = std.text.ascii_lower_str(parts[i].trim())
+        if i + 1 < parts.len() {
+            let bit: u32 = match part {
+                "alt" => 1
+                "ctrl" => 2
+                "shift" => 4
+                "win" => 8
+                _ => return .None
+            }
+            if (mods & bit) != 0 { return .None }
+            mods = mods | bit
+        } else {
+            let vk: u32 = match part {
+                "escape" => 27
+                "esc" => 27
+                "enter" => 13
+                "space" => 32
+                "left" => 37
+                "right" => 39
+                "up" => 38
+                "down" => 40
+                "tab" => 9
+                "backspace" => 8
+                "delete" => 46
+                "home" => 36
+                "end" => 35
+                "pageup" => 33
+                "pagedown" => 34
+                "f1" => 112
+                "f2" => 113
+                "f3" => 114
+                "f4" => 115
+                "f5" => 116
+                "f6" => 117
+                "f7" => 118
+                "f8" => 119
+                "f9" => 120
+                "f10" => 121
+                "f11" => 122
+                "f12" => 123
+                _ => {
+                    if part.len() != 1 { return .None }
+                    let b = part.byte(0)
+                    if b >= 'a' && b <= 'z' { (b - 32).to_u32() }
+                    else if (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') { b.to_u32() }
+                    else { return .None }
+                }
+            }
+            return .Some(wwm_core.KeyStroke { mods, vk })
+        }
+    }
+    .None
+}
+
+pub fn parse_action(s: str) -> Option<wwm_core.Action> {
+    let text = s.trim()
+    let args = std.text.split_whitespace(text)
+    if args.is_empty() { return .None }
+    if args.len() == 1 {
+        return match text {
+            "cycle-layout" => .Some(.CycleLayout)
+            "toggle-split" => .Some(.ToggleSplitAxis)
+            "toggle-floating" => .Some(.ToggleFloating)
+            "toggle-fullscreen" => .Some(.ToggleFullscreen)
+            "close" => .Some(.CloseFocused)
+            "balance" => .Some(.BalanceTree)
+            "exit-mode" => .Some(.ExitMode)
+            "reload" => .Some(.ReloadConfig)
+            "reconcile" => .Some(.Reconcile)
+            "quit" => .Some(.Quit)
+            _ => .None
+        }
+    }
+    let rest = text[args[0].len()..text.len()].trim()
+    if rest.is_empty() { return .None }
+    match args[0] {
+        "split" => return match rest {
+            "horizontal" | "h" => .Some(.SetSplitAxis(.Horizontal))
+            "vertical" | "v" => .Some(.SetSplitAxis(.Vertical))
+            _ => .None
+        }
+        "exec" => return .Some(.Exec(rest))
+        "workspace" => return .Some(.FocusWorkspace(rest))
+        "move-workspace" => return .Some(.MoveToWorkspace(rest))
+        "move-follow-workspace" => return .Some(.MoveAndFollowWorkspace(rest))
+        "mode" => return .Some(.EnterMode(rest))
+        "layout" => {
+            let .Some(k) = wwm_core.LayoutKind.parse(rest) else { return .None }
+            return .Some(.SetLayout(k))
+        }
+        _ => ()
+    }
+    let .Some(d) = wwm_core.Direction.parse(args[1]) else { return .None }
+    if args.len() == 3 && args[0] == "resize" {
+        let n = std.num.parse_i64(args[2]) ?? 0
+        if n == 0 || n < -10000 || n > 10000 { return .None }
+        return .Some(.Resize { dir: d, delta_px: n.to_i32() })
+    }
+    if args.len() != 2 { return .None }
+    match args[0] {
+        "focus" => .Some(.FocusDir(d))
+        "swap" => .Some(.SwapDir(d))
+        "move" => .Some(.MoveDir(d))
+        "focus-monitor" => .Some(.FocusMonitor(d))
+        "move-monitor" => .Some(.MoveWindowToMonitor(d))
+        "move-workspace-monitor" => .Some(.MoveWorkspaceToMonitor(d))
+        _ => .None
+    }
+}
+
+priv fn uncomment(s: str) -> str {
+    let quoted: u8 = 0
+    let escaped = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if escaped { escaped = false; continue }
+        if quoted == 34 && b == 92 { escaped = true; continue }
+        if quoted != 0 {
+            if b == quoted { quoted = 0 }
+        } else if b == 34 || b == 39 { quoted = b }
+        else if b == '#' { return s[0..i].trim() }
+    }
+    s.trim()
+}
+
+priv fn string_value(s: str, line: u64) -> str fails { ConfigError } {
+    if s.len() >= 2 && s.starts_with("'") && s.ends_with("'") { return s[1..s.len()-1].clone() }
+    let value: str = std.json.decode(s) catch { std.json.Bad { .. } => fail invalid(line, "quoted string") }
+    value
+}
+
+priv fn number(s: str, line: u64, low: i32, high: i32) -> i32 fails { ConfigError } {
+    let n = std.num.parse_i64(s) ?? -1
+    if n < low.to_i64() || n > high.to_i64() { fail invalid(line, "number $s (expected $low..$high)") }
+    n.to_i32()
+}
+
+priv fn boolean(s: str, line: u64) -> bool fails { ConfigError } {
+    if s == "true" { return true }
+    if s == "false" { return false }
+    fail invalid(line, "boolean $s")
+}
+
+pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
+    let text = if source.len() >= 3 && source.byte(0) == 0xEF && source.byte(1) == 0xBB && source.byte(2) == 0xBF {
+        source[3..source.len()].clone()
+    } else {
+        source.clone()
+    }
+    let c = wwm_core.WmConfig.default_config()
+    let section = ""
+    let line: u64 = 0
+    let seen: Vec<str> = []
+    let fields: Vec<str> = []
+    let index: u64 = 0
+    let start: u64 = 0
+    let lines = text.lines()
+    for raw in lines {
+        line += 1
+        let row = uncomment(raw)
+        if row.is_empty() { continue }
+        if row.starts_with("[") {
+            validate(section, fields, start)?
+            fields.clear()
+            section = row.clone()
+            start = line
+            match section {
+                "[[workspace]]" => {
+                    if !seen.contains(section) { c.workspaces.clear() }
+                    index = c.workspaces.len()
+                    c.workspaces.push(wwm_core.WorkspaceConfig { name: "", bind_monitor: .None, layout: .None, keep_alive: false })
+                }
+                "[[rule]]" => {
+                    if !seen.contains(section) { c.rules.clear() }
+                    index = c.rules.len()
+                    c.rules.push(wwm_core.WindowRule.empty(""))
+                }
+                "[[keybind]]" => {
+                    if !seen.contains(section) { c.keybinds.clear() }
+                    index = c.keybinds.len()
+                    c.keybinds.push(wwm_core.KeybindConfig { mode: "default", stroke: wwm_core.KeyStroke { mods: 0, vk: 0 }, action: .ExitMode })
+                }
+                _ => {
+                    let names: Vec<str> = ["[general]", "[gaps]", "[bar_padding]", "[border]", "[animation]", "[ipc]"]
+                    if !names.contains(section) || seen.contains(section) { fail invalid(line, section) }
+                }
+            }
+            seen.push(section.clone())
+            continue
+        }
+        let eq = row.find("=") ?? row.len()
+        if eq == row.len() { fail invalid(line, "assignment") }
+        let key = row[0..eq].trim()
+        let v = row[eq+1..row.len()].trim()
+        if fields.contains(key) { fail invalid(line, "duplicate key $key") }
+        fields.push(key.clone())
+        let path = "$section.$key"
+        match path {
+            "[general].default_layout" => {
+                let .Some(value) = wwm_core.LayoutKind.parse(string_value(v, line)?) else { fail invalid(line, path) }
+                c.default_layout = value
+            }
+            "[general].master_ratio_permille" => c.master_ratio_permille = number(v, line, 1, 999)?
+            "[general].auto_split_longest_side" => c.auto_split_longest_side = boolean(v, line)?
+            "[general].focus_follows_mouse" => c.focus_follows_mouse = boolean(v, line)?
+            "[general].cursor_follows_focus" => c.cursor_follows_focus = boolean(v, line)?
+            "[general].hide_method" => {
+                let .Some(value) = wwm_core.HideMethod.parse(string_value(v, line)?) else { fail invalid(line, path) }
+                c.hide_method = value
+            }
+            "[general].corner_preference" => {
+                let .Some(value) = wwm_core.CornerPreference.parse(string_value(v, line)?) else { fail invalid(line, path) }
+                c.corner_preference = value
+            }
+            "[gaps].outer" => c.outer_gap = wwm_core.Insets.all(number(v, line, 0, 10000)?)
+            "[gaps].inner" => c.inner_gap = number(v, line, 0, 10000)?
+            "[gaps].top" => c.outer_gap.top = number(v, line, 0, 10000)?
+            "[gaps].bottom" => c.outer_gap.bottom = number(v, line, 0, 10000)?
+            "[gaps].left" => c.outer_gap.left = number(v, line, 0, 10000)?
+            "[gaps].right" => c.outer_gap.right = number(v, line, 0, 10000)?
+            "[bar_padding].top" => c.bar_padding.top = number(v, line, 0, 10000)?
+            "[bar_padding].bottom" => c.bar_padding.bottom = number(v, line, 0, 10000)?
+            "[bar_padding].left" => c.bar_padding.left = number(v, line, 0, 10000)?
+            "[bar_padding].right" => c.bar_padding.right = number(v, line, 0, 10000)?
+            "[border].enabled" => c.border.enabled = boolean(v, line)?
+            "[border].width" => c.border.width = number(v, line, 0, 10000)?
+            "[border].active_color" => {
+                let .Some(value) = parse_color(string_value(v, line)?) else { fail invalid(line, path) }
+                c.border.active_color = value
+            }
+            "[border].inactive_color" => {
+                let .Some(value) = parse_color(string_value(v, line)?) else { fail invalid(line, path) }
+                c.border.inactive_color = value
+            }
+            "[border].use_dwm" => c.border.use_dwm = boolean(v, line)?
+            "[border].use_overlay" => c.border.use_overlay = boolean(v, line)?
+            "[animation].enabled" => c.animation_enabled = boolean(v, line)?
+            "[animation].duration_ms" => c.animation_duration_ms = number(v, line, 0, 5000)?.to_u32()
+            "[ipc].port" => c.ipc_port = number(v, line, 1, 65535)?.to_u16()
+            "[[workspace]].name" => {
+                let name = string_value(v, line)?
+                if name.trim().is_empty() { fail invalid(line, "empty workspace name") }
+                for i in 0..index {
+                    if c.workspaces[i].name == name { fail invalid(line, "duplicate workspace $name") }
+                }
+                c.workspaces[index].name = name
+            }
+            "[[workspace]].layout" => {
+                let .Some(value) = wwm_core.LayoutKind.parse(string_value(v, line)?) else { fail invalid(line, path) }
+                c.workspaces[index].layout = .Some(value)
+            }
+            "[[workspace]].bind_monitor" => c.workspaces[index].bind_monitor = .Some(number(v, line, 0, 63)?)
+            "[[workspace]].keep_alive" => c.workspaces[index].keep_alive = boolean(v, line)?
+            "[[rule]].name" => c.rules[index].name = string_value(v, line)?
+            "[[rule]].exe" => c.rules[index].exe = .Some(string_value(v, line)?)
+            "[[rule]].class_name" => c.rules[index].class_name = .Some(string_value(v, line)?)
+            "[[rule]].title" => c.rules[index].title = .Some(string_value(v, line)?)
+            "[[rule]].ignore" => c.rules[index].ignore = boolean(v, line)?
+            "[[rule]].floating" => c.rules[index].floating = boolean(v, line)?
+            "[[rule]].workspace" => c.rules[index].workspace = .Some(string_value(v, line)?)
+            "[[rule]].float_width" => c.rules[index].float_width = .Some(number(v, line, 1, 10000)?)
+            "[[rule]].float_height" => c.rules[index].float_height = .Some(number(v, line, 1, 10000)?)
+            "[[rule]].center_float" => c.rules[index].center_float = boolean(v, line)?
+            "[[rule]].corner" => {
+                let .Some(value) = wwm_core.CornerPreference.parse(string_value(v, line)?) else { fail invalid(line, path) }
+                c.rules[index].corner = .Some(value)
+            }
+            "[[rule]].border_color" => {
+                let .Some(value) = parse_color(string_value(v, line)?) else { fail invalid(line, path) }
+                c.rules[index].border_color = .Some(value)
+            }
+            "[[keybind]].mode" => c.keybinds[index].mode = string_value(v, line)?
+            "[[keybind]].key" => {
+                let .Some(value) = parse_key(string_value(v, line)?) else { fail invalid(line, path) }
+                c.keybinds[index].stroke = value
+            }
+            "[[keybind]].action" => {
+                let .Some(value) = parse_action(string_value(v, line)?) else { fail invalid(line, path) }
+                c.keybinds[index].action = value
+            }
+            _ => fail invalid(line, path)
+        }
+    }
+    validate(section, fields, start)?
+    c
+}
+
+priv fn validate(section: str, fields: Vec<str>, line: u64) fails { ConfigError } {
+    if section == "[[workspace]]" && !fields.contains("name") { fail invalid(line, "workspace without name") }
+    if section == "[[keybind]]" && (!fields.contains("key") || !fields.contains("action")) {
+        fail invalid(line, "keybind requires key and action")
+    }
+}
+
+pub fn changed(previous: str, current: str) -> bool { previous != current }

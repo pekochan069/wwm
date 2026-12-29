@@ -1,0 +1,224 @@
+namespace wwm_win32
+
+@repr(C)
+@derive(Copy)
+pub struct Raw {
+    pub id: u64
+    pub monitor: u64
+    pub x: i32
+    pub y: i32
+    pub w: i32
+    pub h: i32
+    pub left: i32
+    pub top: i32
+    pub right: i32
+    pub bottom: i32
+    pub flags: u32
+    pub pid: u32
+    pub dpi: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Event {
+    pub id: u64
+    pub kind: u32
+    pub mods: u32
+    pub vk: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Key {
+    pub mods: u32
+    pub vk: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Placement {
+    pub id: u64
+    pub x: i32
+    pub y: i32
+    pub w: i32
+    pub h: i32
+    pub visible: u32
+    pub color: u32
+    pub corner: u32
+    pub raise: u32
+}
+
+priv extern service Win32Ffi {
+    fn init_dpi() -> i32 = "wwm_win32_init_dpi"
+    fn monitors(mut out: [Raw]) -> i32 = "wwm_win32_monitors"
+    fn windows(id: u64, mut out: [Raw]) -> i32 = "wwm_win32_windows"
+    fn text(id: u64, field: u32, mut out: [u8]) -> i32 = "wwm_win32_text"
+    fn apply(items: [Placement], method: u32, dwm: u32) = "wwm_win32_apply"
+    fn border(id: u64, width: i32, rgb: u32) = "wwm_win32_border"
+    fn focus(id: u64, warp: u32) = "wwm_win32_focus"
+    fn close_window(id: u64) = "wwm_win32_close_window"
+    fn launch(cmd: [u8]) -> i32 = "wwm_win32_launch"
+    fn keys(items: [Key]) = "wwm_win32_keys"
+    fn start() -> i32 = "wwm_win32_start"
+    fn shutdown() = "wwm_win32_shutdown"
+    fn pump_messages(timeout: u32) = "wwm_win32_pump_messages"
+    fn poll_events(mut out: [Event]) -> i32 = "wwm_win32_poll_events"
+    fn foreground() -> u64 = "wwm_win32_foreground"
+    fn hover() -> u64 = "wwm_win32_hover"
+}
+
+priv fn raw_buffer(n: u64) -> Vec<Raw> {
+    let buf: Vec<Raw> = Vec.with_capacity(n)
+    for _ in 0..n { buf.push(Raw { id: 0, monitor: 0, x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, right: 0, bottom: 0, flags: 0, pid: 0, dpi: 0 }) }
+    buf
+}
+
+priv fn flag(value: bool) -> u32 { if value { 1 } else { 0 } }
+
+priv fn read_text(id: u64, field: u32) -> str needs { Win32Ffi } {
+    let bytes = std.bytes.Bytes.zeroed(16384)
+    let n = Win32Ffi.text(id, field, mut bytes.slice_mut(0, 16384))
+    bytes.truncate(n.to_u64())
+    bytes.to_str() ?? ""
+}
+
+priv fn inspect(id: u64) -> Vec<wwm_core.WindowInfo> needs { Win32Ffi } {
+    let cap: u64 = if id == 0 { 4096 } else { 1 }
+    let buf = raw_buffer(cap)
+    let n = Win32Ffi.windows(id, mut buf.items.slice_mut(0, cap))
+    let result: Vec<wwm_core.WindowInfo> = []
+    for i in 0..n.to_u64() {
+        let r = buf[i]
+        result.push(wwm_core.WindowInfo {
+            id: r.id, pid: r.pid, monitor_id: r.monitor,
+            title: read_text(r.id, 1), class_name: read_text(r.id, 2), exe_name: read_text(r.id, 3),
+            rect: wwm_core.Rect.new(r.x, r.y, r.w, r.h),
+            frame_insets: wwm_core.Insets { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+            is_visible: (r.flags & 1) != 0
+            is_cloaked: (r.flags & 2) != 0
+            is_minimized: (r.flags & 4) != 0
+            is_maximized: (r.flags & 8) != 0
+            is_tool_window: (r.flags & 16) != 0
+            is_popup: (r.flags & 32) != 0
+            is_topmost: (r.flags & 64) != 0
+            is_elevated: (r.flags & 128) != 0
+            has_owner: (r.flags & 256) != 0
+            can_resize: (r.flags & 512) != 0
+        })
+    }
+    result
+}
+
+pub service Win32 default Win32.Live {
+    fn init_dpi() -> bool
+    fn list_monitors() -> Vec<wwm_core.MonitorInfo>
+    fn list_windows() -> Vec<wwm_core.WindowInfo>
+    fn window(id: u64) -> Option<wwm_core.WindowInfo>
+    fn apply(items: Vec<wwm_core.WindowPlacement>, hide: wwm_core.HideMethod, dwm: bool)
+    fn border(target: Option<wwm_core.BorderTarget>)
+    fn focus(id: u64, warp: bool)
+    fn close_window(id: u64)
+    fn launch(cmd: str) -> bool
+    fn sync_keys(keys: Vec<wwm_core.KeybindConfig>, mode: str)
+    fn start() -> bool
+    fn shutdown()
+    fn pump_messages(timeout: u32)
+    fn poll_events() -> Vec<Event>
+    fn foreground() -> u64
+    fn hover() -> u64
+}
+
+pub layer Win32.Live: Win32 needs { Win32Ffi } {
+    fn init_dpi() -> bool {
+        Win32Ffi.init_dpi() != 0
+    }
+
+    fn list_monitors() -> Vec<wwm_core.MonitorInfo> {
+        let buf = raw_buffer(64)
+        let n = Win32Ffi.monitors(mut buf.items.slice_mut(0, 64))
+        let result: Vec<wwm_core.MonitorInfo> = []
+        for i in 0..n.to_u64() {
+            let r = buf[i]
+            result.push(wwm_core.MonitorInfo {
+                id: r.id, name: read_text(r.id, 0), dpi: r.dpi, is_primary: r.flags != 0,
+                bounds: wwm_core.Rect.new(r.x, r.y, r.w, r.h),
+                work_area: wwm_core.Rect.new(r.left, r.top, r.right, r.bottom)
+            })
+        }
+        result
+    }
+
+    fn list_windows() -> Vec<wwm_core.WindowInfo> {
+        inspect(0)
+    }
+
+    fn window(id: u64) -> Option<wwm_core.WindowInfo> {
+        if id == 0 { return .None }
+        let result = inspect(id)
+        if result.is_empty() { .None } else { .Some(result[0].clone()) }
+    }
+
+    fn apply(items: Vec<wwm_core.WindowPlacement>, hide: wwm_core.HideMethod, dwm: bool) {
+        let buf: Vec<Placement> = []
+        for p in items {
+            let r = p.visible_rect
+            buf.push(Placement { id: p.window_id, x: r.x, y: r.y, w: r.w, h: r.h,
+                visible: flag(p.visible), color: p.border_color, corner: p.corner.to_dwm_u32(), raise: flag(p.raise) })
+        }
+        let method: u32 = match hide { .Hide => 1, .Offscreen => 2, .Cloak => 3 }
+        Win32Ffi.apply(buf, method, flag(dwm))
+    }
+
+    fn border(target: Option<wwm_core.BorderTarget>) {
+        if target is .Some(b) { Win32Ffi.border(b.window_id, b.width, b.color) }
+        else { Win32Ffi.border(0, 0, 0) }
+    }
+
+    fn focus(id: u64, warp: bool) {
+        Win32Ffi.focus(id, flag(warp))
+    }
+
+    fn close_window(id: u64) {
+        Win32Ffi.close_window(id)
+    }
+
+    fn launch(cmd: str) -> bool {
+        Win32Ffi.launch(std.bytes.of_str(cmd)) != 0
+    }
+
+    fn sync_keys(keys: Vec<wwm_core.KeybindConfig>, mode: str) {
+        let buf: Vec<Key> = []
+        for k in keys {
+            if k.mode == mode { buf.push(Key { mods: k.stroke.mods, vk: k.stroke.vk }) }
+        }
+        Win32Ffi.keys(buf)
+    }
+
+    fn start() -> bool {
+        Win32Ffi.start() != 0
+    }
+
+    fn shutdown() {
+        Win32Ffi.shutdown()
+    }
+
+    fn pump_messages(timeout: u32) {
+        Win32Ffi.pump_messages(timeout)
+    }
+
+    fn poll_events() -> Vec<Event> {
+        let buf: Vec<Event> = Vec.with_capacity(256)
+        for _ in 0..256 { buf.push(Event { id: 0, kind: 0, mods: 0, vk: 0 }) }
+        let n = Win32Ffi.poll_events(mut buf.items.slice_mut(0, 256))
+        buf.truncate(n.to_u64())
+        buf
+    }
+
+    fn foreground() -> u64 {
+        Win32Ffi.foreground()
+    }
+
+    fn hover() -> u64 {
+        Win32Ffi.hover()
+    }
+}

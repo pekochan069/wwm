@@ -1,0 +1,113 @@
+namespace wwm_core
+
+/// Per-window animation track for smooth transitions between rects.
+@derive(Copy, Eq, Show)
+pub struct WindowAnim {
+    pub window_id: u64
+    pub start_rect: Rect
+    pub target_rect: Rect
+    pub start_ms: u64
+    pub duration_ms: u32
+}
+
+/// Manages active window layout animations with ease-out cubic curves.
+pub struct Animator {
+    pub tracks: Vec<WindowAnim>
+}
+
+pub fn Animator.new() -> Animator {
+    Animator { tracks: [] }
+}
+
+pub fn Animator.is_active(a: Animator) -> bool {
+    !a.tracks.is_empty()
+}
+
+pub fn Animator.clear(mut a: Animator) {
+    a.tracks.clear()
+}
+
+/// Starts or retargets an animation for `window_id` from `current` to `target`.
+pub fn Animator.animate(mut a: Animator, window_id: u64, current: Rect, target: Rect, now_ms: u64, duration_ms: u32) {
+    if current == target || duration_ms == 0 {
+        a.remove(window_id)
+        return
+    }
+    for i in 0..a.tracks.len() {
+        if a.tracks[i].window_id == window_id {
+            let from = eval_track(a.tracks[i], now_ms)
+            a.tracks[i] = WindowAnim {
+                window_id
+                start_rect: from
+                target_rect: target
+                start_ms: now_ms
+                duration_ms
+            }
+            return
+        }
+    }
+    a.tracks.push(WindowAnim {
+        window_id
+        start_rect: current
+        target_rect: target
+        start_ms: now_ms
+        duration_ms
+    })
+}
+
+pub fn Animator.remove(mut a: Animator, window_id: u64) {
+    let i: u64 = 0
+    while i < a.tracks.len() {
+        if a.tracks[i].window_id == window_id {
+            let _ = a.tracks.try_remove(i)
+            return
+        }
+        i += 1
+    }
+}
+
+/// Advances all active tracks to `now_ms`, returning `(window_id, rect)` pairs
+/// and pruning completed tracks.
+pub fn Animator.tick(mut a: Animator, now_ms: u64) -> Vec<(u64, Rect)> {
+    let out: Vec<(u64, Rect)> = []
+    let i: u64 = 0
+    while i < a.tracks.len() {
+        let tr = a.tracks[i]
+        let r = eval_track(tr, now_ms)
+        out.push((tr.window_id, r))
+        let elapsed = if now_ms > tr.start_ms { now_ms - tr.start_ms } else { 0 }
+        if elapsed >= tr.duration_ms.to_u64() {
+            let _ = a.tracks.try_remove(i)
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+/// Ease-out cubic curve evaluated in fixed-point permille (0..=1000).
+pub fn ease_out_cubic_permille(t_permille: i32) -> i32 {
+    let t = if t_permille <= 0 {
+        return 0
+    } else if t_permille >= 1000 {
+        return 1000
+    } else {
+        t_permille
+    }
+    let inv: i64 = (1000 - t).to_i64()
+    let cubed: i64 = (inv * inv * inv) / 1_000_000
+    (1000 - cubed).to_i32()
+}
+
+priv fn eval_track(tr: WindowAnim, now_ms: u64) -> Rect {
+    if tr.duration_ms == 0 {
+        return tr.target_rect
+    }
+    let elapsed = if now_ms > tr.start_ms { now_ms - tr.start_ms } else { 0 }
+    if elapsed >= tr.duration_ms.to_u64() {
+        return tr.target_rect
+    }
+    let linear = (elapsed * 1000 / tr.duration_ms.to_u64()).to_i32()
+    let eased = ease_out_cubic_permille(linear)
+    tr.start_rect.lerp_permille(tr.target_rect, eased)
+}

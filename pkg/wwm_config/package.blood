@@ -1,0 +1,6 @@
+Package {
+    name: "wwm_config"
+    deps: [
+        Dep { name: "wwm_core" }
+    ]
+}

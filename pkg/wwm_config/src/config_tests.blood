@@ -1,0 +1,63 @@
+namespace wwm_config
+
+test "starter reproduces all default tables" {
+    let c = parse(default_toml())?
+    let defaults = wwm_core.WmConfig.default_config()
+    assert c.keybinds == defaults.keybinds
+    assert c.workspaces == defaults.workspaces
+    assert c.rules == defaults.rules
+    assert c.border == defaults.border
+    assert c.ipc_port == 6123
+}
+
+test "quoted hash, comments, keybind and custom rule" {
+    let c = parse("[[rule]]\ntitle = 'foo#bar' # comment\nborder_color = \"#abcDEF\"\nworkspace = 'Dev'\n[[keybind]]\nmode='work'\nkey='win+1'\naction='layout columns'")?
+    assert c.rules[0].title == .Some("foo#bar")
+    assert c.rules[0].border_color == .Some(0xabcdef)
+    assert c.keybinds[0].action == .SetLayout(.Columns)
+    assert c.keybinds[0].mode == "work"
+    assert parse_key("alt+shift+h") == .Some(wwm_core.KeyStroke { mods: 5, vk: 72 })
+    assert parse_key("ctrl+f12") == .Some(wwm_core.KeyStroke { mods: 2, vk: 123 })
+    assert parse_key("alt+alt+x").is_none()
+    assert parse_action("resize right 40") == .Some(.Resize { dir: .Right, delta_px: 40 })
+    assert parse_action("exec wt.exe -w 1") == .Some(.Exec("wt.exe -w 1"))
+    assert parse_action("focus somewhere").is_none()
+}
+
+test "config errors include source line" {
+    let n = try {
+        let _ = parse("# comment\n[ipc]\nport = 100000")?
+        0
+    } catch { ConfigError { line, .. } => line }
+    assert n == 3
+}
+
+test "utf8 bom and crlf config parses cleanly" {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(0xEF)
+    b.push_byte(0xBB)
+    b.push_byte(0xBF)
+    b.push_str("# leading comment\r\n[gaps]\r\ninner = 16\r\n")
+    let c = parse(b.to_str()?)?
+    assert c.inner_gap == 16
+}
+
+test "duplicate names and missing action are diagnosed" {
+
+    let result = try parse("[[workspace]]\nname='one'\n[[workspace]]\nname='one'")
+    assert result.is_err()
+    let incomplete = try parse("[[keybind]]\nkey='alt+h'")
+    assert incomplete.is_err()
+    assert parse_key("Win+F12") == .Some(wwm_core.KeyStroke { mods: 8, vk: 123 })
+}
+
+test "action whitespace and split axes preserve exec argument spacing" {
+    assert parse_action("focus  left") == .Some(.FocusDir(.Left))
+    assert parse_action("resize\t right   40") == .Some(.Resize { dir: .Right, delta_px: 40 })
+    assert parse_action("split  horizontal") == .Some(.SetSplitAxis(.Horizontal))
+    assert parse_action("split\tvertical") == .Some(.SetSplitAxis(.Vertical))
+    assert parse_action("split h") == .Some(.SetSplitAxis(.Horizontal))
+    assert parse_action("split v") == .Some(.SetSplitAxis(.Vertical))
+    assert parse_action("split diagonal").is_none()
+    assert parse_action("exec\ttool  \"a   b\"\t-c") == .Some(.Exec("tool  \"a   b\"\t-c"))
+}

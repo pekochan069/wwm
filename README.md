@@ -1,0 +1,61 @@
+# wwm
+
+Windows tiling window manager for Blood 0.0.19. Build from the workspace root with a Windows SDK and Clang installed.
+
+```powershell
+blood check
+blood test
+blood lint
+blood build wwm.main -o wwm.exe
+blood build wwmctl.main -o wwmctl.exe
+.\wwm.exe --probe
+```
+
+## First run
+
+If Windows reports a missing `vcruntime140.dll`, install the Microsoft Visual C++ Redistributable (x64) or place the x64 `vcruntime140.dll` beside `wwm.exe`.
+
+`--probe` prints monitor geometry and window counts. `--dry-run` prints a JSON snapshot, including window titles. Both exit before installing hooks or moving windows.
+
+`--init-config` writes the starter file to the current directory and refuses to overwrite an existing file. Use `--config PATH` to choose another config. With no file and no explicit path, wwm uses the built-in defaults.
+
+Launching `wwm.exe` without flags starts live management. Test on a disposable desktop first. Exit using Alt+Shift+E, Ctrl+C, or `wwmctl dispatch quit`. Normal shutdown releases hidden windows and restores border and corner settings. Visible tiled windows retain their final positions. Forced process termination bypasses cleanup.
+
+## Default shortcuts
+
+| Keys | Action |
+| --- | --- |
+| Alt + H/J/K/L or arrows | Focus left/down/up/right |
+| Alt + Shift + H/J/K/L | Swap tiles |
+| Alt + 1–9 | Select workspace |
+| Alt + Shift + 1–9 | Send window and follow |
+| Alt + V | Change the next tree split |
+| Alt + Space | Cycle layouts |
+| Alt + Shift + Space | Toggle floating |
+| Alt + F | Toggle fullscreen |
+| Alt + R then H/J/K/L | Resize a tree split. Escape or Enter exits resize mode |
+| Alt + Shift + B | Balance tree splits |
+| Alt + Shift + Q | Close focused window |
+| Alt + Shift + R | Reload configuration |
+
+Monitor indices start at zero from the left. Gaps and padding use 96-DPI logical pixels. Configured workspace slots remain addressable when empty. Leaving an empty workspace resets layout overrides unless `keep_alive` is true.
+
+The parser supports the tables and one-line scalar assignments in the example file. Each explicitly defined array of tables replaces its built-in list. Invalid edits leave the previous configuration active. Restart for port changes.
+
+## IPC
+
+The daemon listens on IPv4 loopback port 6123. Use `wwmctl --port PORT` for another port. Any local process that can connect can query window titles and dispatch actions including `exec`. Run as a standard user on a trusted single-user machine. Keep this port private.
+
+```powershell
+.\wwmctl.exe ping
+.\wwmctl.exe query windows
+.\wwmctl.exe dispatch layout master_stack
+.\wwmctl.exe dispatch move-follow-workspace 3
+.\wwmctl.exe subscribe
+```
+
+Send one UTF-8 JSON object followed by a newline per connection, for example `{"command":"query workspaces"}`. A subscription starts with the state snapshot, followed by one JSON object per event. Slow readers are disconnected when their output exceeds 1 MiB. An action acknowledgement means the command parsed and was queued. Windows may still decline activation or placement.
+
+## Implementation
+
+The core produces complete placement plans without calling Windows. The daemon applies them through a private C FFI behind the Win32 service. The same thread pumps Windows messages, advances animation, polls nonblocking sockets and checks the config file. The controller uses a blocking client. Elevated or inaccessible processes are skipped. Windows 11 visual attributes depend on app and OS support.

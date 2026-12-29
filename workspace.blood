@@ -1,0 +1,10 @@
+Workspace {
+    members: [
+        "pkg/wwm_core",
+        "pkg/wwm_win32",
+        "pkg/wwm_config",
+        "pkg/wwm_ipc",
+        "app/wwm",
+        "app/wwmctl",
+    ]
+}

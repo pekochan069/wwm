@@ -1,0 +1,57 @@
+namespace wwm_ipc
+
+test "JSON requests, query selection and dispatch routing" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    assert route(s, request_line("ping")).body.contains("pong")
+    assert route(s, request_line("subscribe")).subscribe
+    assert route(s, request_line("query windows")).body == "{\"windows\":[]}"
+    assert route(s, request_line("dispatch focus right")).action == .Some(.FocusDir(.Right))
+    assert route(s, request_line("reload")).action == .Some(.ReloadConfig)
+    assert route(s, "broken").body.contains("error")
+    assert route(s, request_line("dispatch bad")).action.is_none()
+}
+
+test "partial loopback requests survive nonblocking polls" {
+    provide { std.sys.Net.Live } {
+        let server = Server.open(0)?
+        defer server.close()
+        let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+        assert server.poll(s).is_empty()
+        let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: server.port()? }, .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, std.bytes.of_str("{\"command\":"))?
+        assert server.poll(s).is_empty()
+        std.sys.Net.send(fd, std.bytes.of_str("\"reconcile\"}\n"))?
+        let received = false
+        for _ in 0..1000 {
+            let actions = server.poll(s)
+            if !actions.is_empty() { received = actions[0] == .Reconcile; break }
+        }
+        assert received
+    }
+}
+
+test "subscriber receives a snapshot then newline framed events" {
+    provide { std.sys.Net.Live } {
+        let server = Server.open(0)?
+        defer server.close()
+        let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+        let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: server.port()? }, .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, std.bytes.of_str(request_line("subscribe")))?
+        let buf = std.bytes.Bytes.new()
+        for _ in 0..1000 {
+            let _ = server.poll(s)
+            if std.sys.Net.readable(fd)? > 0 { let _ = std.sys.Net.recv(fd, mut buf)?; break }
+        }
+        assert buf.to_str()?.contains("workspaces")
+        buf.clear()
+        server.publish([.ModeChanged { mode: "resize" }])
+        for _ in 0..1000 {
+            let _ = server.poll(s)
+            if std.sys.Net.readable(fd)? > 0 { let _ = std.sys.Net.recv(fd, mut buf)?; break }
+        }
+        assert buf.to_str()?.contains("resize")
+        assert buf.to_str()?.ends_with("\n")
+    }
+}

@@ -1,0 +1,252 @@
+namespace wwm_core
+
+/// Visual border configuration (supports both Win11 DWM border and overlay).
+@derive(Copy, Eq, Show)
+pub struct BorderConfig {
+    pub enabled: bool
+    pub width: i32
+    /// Color in 0x00RRGGBB format.
+    pub active_color: u32
+    pub inactive_color: u32
+    pub use_dwm: bool
+    pub use_overlay: bool
+}
+
+pub fn BorderConfig.default_config() -> BorderConfig {
+    BorderConfig {
+        enabled: true
+        width: 2
+        active_color: 0x007AA2F7
+        inactive_color: 0x003B4261
+        use_dwm: true
+        use_overlay: true
+    }
+}
+
+/// Configuration for a single named workspace.
+@derive(Eq, Show)
+pub struct WorkspaceConfig {
+    pub name: str
+    /// Optional 0-based monitor index (sorted left-to-right).
+    pub bind_monitor: Option<i32>
+    pub layout: Option<LayoutKind>
+    pub keep_alive: bool
+}
+
+/// Configuration for a keybinding in a named mode.
+@derive(Eq, Show)
+pub struct KeybindConfig {
+    pub mode: str
+    pub stroke: KeyStroke
+    pub action: Action
+}
+
+/// User-defined window matching rule.
+@derive(Eq, Show)
+pub struct WindowRule {
+    pub name: str
+    pub exe: Option<str>
+    pub class_name: Option<str>
+    pub title: Option<str>
+    pub ignore: bool
+    pub floating: bool
+    pub workspace: Option<str>
+    pub float_width: Option<i32>
+    pub float_height: Option<i32>
+    pub center_float: bool
+    pub corner: Option<CornerPreference>
+    pub border_color: Option<u32>
+}
+
+pub fn WindowRule.empty(name: str) -> WindowRule {
+    WindowRule {
+        name: name.clone()
+        exe: .None
+        class_name: .None
+        title: .None
+        ignore: false
+        floating: false
+        workspace: .None
+        float_width: .None
+        float_height: .None
+        center_float: false
+        corner: .None
+        border_color: .None
+    }
+}
+
+/// Complete declarative WM configuration (loaded from TOML and hot-reloadable).
+pub struct WmConfig {
+    pub outer_gap: Insets
+    pub inner_gap: i32
+    pub bar_padding: Insets
+    pub default_layout: LayoutKind
+    pub master_ratio_permille: i32
+    pub auto_split_longest_side: bool
+    pub focus_follows_mouse: bool
+    pub cursor_follows_focus: bool
+    pub hide_method: HideMethod
+    pub border: BorderConfig
+    pub corner_preference: CornerPreference
+    pub animation_enabled: bool
+    pub animation_duration_ms: u32
+    pub ipc_port: u16
+    pub workspaces: Vec<WorkspaceConfig>
+    pub rules: Vec<WindowRule>
+    pub keybinds: Vec<KeybindConfig>
+}
+
+/// Builds a sane, GlazeWM-familiar default configuration out of the box.
+pub fn WmConfig.default_config() -> WmConfig {
+    let ws: Vec<WorkspaceConfig> = [
+        WorkspaceConfig { name: "1", bind_monitor: .Some(0), layout: .None, keep_alive: true },
+        WorkspaceConfig { name: "2", bind_monitor: .Some(0), layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "3", bind_monitor: .Some(0), layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "4", bind_monitor: .Some(0), layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "5", bind_monitor: .Some(0), layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "6", bind_monitor: .Some(1), layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "7", bind_monitor: .Some(1), layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "8", bind_monitor: .Some(1), layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "9", bind_monitor: .Some(1), layout: .None, keep_alive: false },
+    ]
+
+    let rules: Vec<WindowRule> = [
+        WindowRule {
+            name: "task-manager-float"
+            exe: .Some("Taskmgr.exe")
+            class_name: .None
+            title: .None
+            ignore: false
+            floating: true
+            workspace: .None
+            float_width: .None
+            float_height: .None
+            center_float: true
+            corner: .None
+            border_color: .None
+        },
+        WindowRule {
+            name: "snipping-tool-float"
+            exe: .Some("SnippingTool.exe")
+            class_name: .None
+            title: .None
+            ignore: false
+            floating: true
+            workspace: .None
+            float_width: .None
+            float_height: .None
+            center_float: true
+            corner: .None
+            border_color: .None
+        },
+        WindowRule {
+            name: "powertoys-ignore"
+            exe: .Some("PowerToys.PowerLauncher.exe")
+            class_name: .None
+            title: .None
+            ignore: true
+            floating: false
+            workspace: .None
+            float_width: .None
+            float_height: .None
+            center_float: false
+            corner: .None
+            border_color: .None
+        },
+        WindowRule {
+            name: "flow-launcher-ignore"
+            exe: .Some("Flow.Launcher.exe")
+            class_name: .None
+            title: .None
+            ignore: true
+            floating: false
+            workspace: .None
+            float_width: .None
+            float_height: .None
+            center_float: false
+            corner: .None
+            border_color: .None
+        },
+    ]
+
+    let keys = default_keybinds()
+
+    WmConfig {
+        outer_gap: Insets.all(8)
+        inner_gap: 8
+        bar_padding: Insets.zero()
+        default_layout: .Tree
+        master_ratio_permille: 550
+        auto_split_longest_side: true
+        focus_follows_mouse: false
+        cursor_follows_focus: false
+        hide_method: .Hide
+        border: BorderConfig.default_config()
+        corner_preference: .Round
+        animation_enabled: true
+        animation_duration_ms: 120
+        ipc_port: 6123
+        workspaces: ws
+        rules
+        keybinds: keys
+    }
+}
+
+priv fn default_keybinds() -> Vec<KeybindConfig> {
+    let binds: Vec<KeybindConfig> = []
+    // Focus directions: Alt + H/J/K/L and Arrow keys
+    binds.push(kb("default", MOD_ALT, 0x48, .FocusDir(.Left)))
+    binds.push(kb("default", MOD_ALT, 0x4A, .FocusDir(.Down)))
+    binds.push(kb("default", MOD_ALT, 0x4B, .FocusDir(.Up)))
+    binds.push(kb("default", MOD_ALT, 0x4C, .FocusDir(.Right)))
+    binds.push(kb("default", MOD_ALT, 0x25, .FocusDir(.Left)))
+    binds.push(kb("default", MOD_ALT, 0x28, .FocusDir(.Down)))
+    binds.push(kb("default", MOD_ALT, 0x26, .FocusDir(.Up)))
+    binds.push(kb("default", MOD_ALT, 0x27, .FocusDir(.Right)))
+
+    // Swap / Move directions: Alt + Shift + H/J/K/L
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x48, .SwapDir(.Left)))
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x4A, .SwapDir(.Down)))
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x4B, .SwapDir(.Up)))
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x4C, .SwapDir(.Right)))
+
+    // Split, layout, floating, fullscreen, close
+    binds.push(kb("default", MOD_ALT, 0x56, .ToggleSplitAxis))
+    binds.push(kb("default", MOD_ALT, 0x20, .CycleLayout))
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x20, .ToggleFloating))
+    binds.push(kb("default", MOD_ALT, 0x46, .ToggleFullscreen))
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x51, .CloseFocused))
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x42, .BalanceTree))
+
+    // Resize mode: Alt + R
+    binds.push(kb("default", MOD_ALT, 0x52, .EnterMode("resize")))
+    binds.push(kb("resize", 0, 0x1B, .ExitMode))
+    binds.push(kb("resize", 0, 0x0D, .ExitMode))
+    binds.push(kb("resize", 0, 0x48, .Resize { dir: .Left, delta_px: 40 }))
+    binds.push(kb("resize", 0, 0x4A, .Resize { dir: .Down, delta_px: 40 }))
+    binds.push(kb("resize", 0, 0x4B, .Resize { dir: .Up, delta_px: 40 }))
+    binds.push(kb("resize", 0, 0x4C, .Resize { dir: .Right, delta_px: 40 }))
+
+    // Reload config, reconcile, quit
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x52, .ReloadConfig))
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x45, .Quit))
+
+    // Workspaces 1..=9
+    let ws_names: [str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    for i in 0..9 {
+        let vk: u32 = 0x31 + i.to_u32()
+        let name = ws_names[i]
+        binds.push(kb("default", MOD_ALT, vk, .FocusWorkspace(name.clone())))
+        binds.push(kb("default", MOD_ALT | MOD_SHIFT, vk, .MoveAndFollowWorkspace(name.clone())))
+    }
+    binds
+}
+
+priv fn kb(mode: str, mods: u32, vk: u32, move action: Action) -> KeybindConfig {
+    KeybindConfig {
+        mode: mode.clone()
+        stroke: KeyStroke { mods, vk }
+        action
+    }
+}
+

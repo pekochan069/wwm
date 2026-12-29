@@ -1,0 +1,296 @@
+# wwm reads this file on startup and watches for edits.
+# Monitor indices start at zero on the leftmost display.
+[general]
+default_layout = "tree" # dwindle, master_stack, columns, monocle
+master_ratio_permille = 550
+auto_split_longest_side = true
+focus_follows_mouse = false
+cursor_follows_focus = false
+hide_method = "hide" # offscreen or cloak
+corner_preference = "round"
+
+# All spacing is in logical pixels at 96 DPI.
+[gaps]
+outer = 8
+inner = 8
+
+[bar_padding]
+top = 0
+right = 0
+bottom = 0
+left = 0
+
+[border]
+enabled = true
+width = 2
+active_color = "#7AA2F7"
+inactive_color = "#3B4261"
+use_dwm = true
+use_overlay = true
+
+[animation]
+enabled = true
+duration_ms = 120
+
+# Loopback only. Local clients can dispatch commands, including exec.
+[ipc]
+port = 6123
+
+# Defining any entries replaces the built-in list for that table.
+
+[[workspace]]
+name = "1"
+bind_monitor = 0
+keep_alive = true
+
+[[workspace]]
+name = "2"
+bind_monitor = 0
+keep_alive = false
+
+[[workspace]]
+name = "3"
+bind_monitor = 0
+keep_alive = false
+
+[[workspace]]
+name = "4"
+bind_monitor = 0
+keep_alive = false
+
+[[workspace]]
+name = "5"
+bind_monitor = 0
+keep_alive = false
+
+[[workspace]]
+name = "6"
+bind_monitor = 1
+keep_alive = false
+
+[[workspace]]
+name = "7"
+bind_monitor = 1
+keep_alive = false
+
+[[workspace]]
+name = "8"
+bind_monitor = 1
+keep_alive = false
+
+[[workspace]]
+name = "9"
+bind_monitor = 1
+keep_alive = false
+
+# Rules accept case-insensitive * and ? patterns in exe, class_name and title.
+
+[[rule]]
+name = "task-manager-float"
+exe = "Taskmgr.exe"
+floating = true
+center_float = true
+
+[[rule]]
+name = "snipping-tool-float"
+exe = "SnippingTool.exe"
+floating = true
+center_float = true
+
+[[rule]]
+name = "powertoys-ignore"
+exe = "PowerToys.PowerLauncher.exe"
+ignore = true
+
+[[rule]]
+name = "flow-launcher-ignore"
+exe = "Flow.Launcher.exe"
+ignore = true
+
+# Alt+R enters resize mode. Escape or Enter returns to default.
+
+[[keybind]]
+key = "alt+h"
+action = "focus left"
+
+[[keybind]]
+key = "alt+j"
+action = "focus down"
+
+[[keybind]]
+key = "alt+k"
+action = "focus up"
+
+[[keybind]]
+key = "alt+l"
+action = "focus right"
+
+[[keybind]]
+key = "alt+left"
+action = "focus left"
+
+[[keybind]]
+key = "alt+down"
+action = "focus down"
+
+[[keybind]]
+key = "alt+up"
+action = "focus up"
+
+[[keybind]]
+key = "alt+right"
+action = "focus right"
+
+[[keybind]]
+key = "alt+shift+h"
+action = "swap left"
+
+[[keybind]]
+key = "alt+shift+j"
+action = "swap down"
+
+[[keybind]]
+key = "alt+shift+k"
+action = "swap up"
+
+[[keybind]]
+key = "alt+shift+l"
+action = "swap right"
+
+[[keybind]]
+key = "alt+v"
+action = "toggle-split"
+
+[[keybind]]
+key = "alt+space"
+action = "cycle-layout"
+
+[[keybind]]
+key = "alt+shift+space"
+action = "toggle-floating"
+
+[[keybind]]
+key = "alt+f"
+action = "toggle-fullscreen"
+
+[[keybind]]
+key = "alt+shift+q"
+action = "close"
+
+[[keybind]]
+key = "alt+shift+b"
+action = "balance"
+
+[[keybind]]
+key = "alt+r"
+action = "mode resize"
+
+[[keybind]]
+mode = "resize"
+key = "escape"
+action = "exit-mode"
+
+[[keybind]]
+mode = "resize"
+key = "enter"
+action = "exit-mode"
+
+[[keybind]]
+mode = "resize"
+key = "h"
+action = "resize left 40"
+
+[[keybind]]
+mode = "resize"
+key = "j"
+action = "resize down 40"
+
+[[keybind]]
+mode = "resize"
+key = "k"
+action = "resize up 40"
+
+[[keybind]]
+mode = "resize"
+key = "l"
+action = "resize right 40"
+
+[[keybind]]
+key = "alt+shift+r"
+action = "reload"
+
+[[keybind]]
+key = "alt+shift+e"
+action = "quit"
+
+[[keybind]]
+key = "alt+1"
+action = "workspace 1"
+
+[[keybind]]
+key = "alt+shift+1"
+action = "move-follow-workspace 1"
+
+[[keybind]]
+key = "alt+2"
+action = "workspace 2"
+
+[[keybind]]
+key = "alt+shift+2"
+action = "move-follow-workspace 2"
+
+[[keybind]]
+key = "alt+3"
+action = "workspace 3"
+
+[[keybind]]
+key = "alt+shift+3"
+action = "move-follow-workspace 3"
+
+[[keybind]]
+key = "alt+4"
+action = "workspace 4"
+
+[[keybind]]
+key = "alt+shift+4"
+action = "move-follow-workspace 4"
+
+[[keybind]]
+key = "alt+5"
+action = "workspace 5"
+
+[[keybind]]
+key = "alt+shift+5"
+action = "move-follow-workspace 5"
+
+[[keybind]]
+key = "alt+6"
+action = "workspace 6"
+
+[[keybind]]
+key = "alt+shift+6"
+action = "move-follow-workspace 6"
+
+[[keybind]]
+key = "alt+7"
+action = "workspace 7"
+
+[[keybind]]
+key = "alt+shift+7"
+action = "move-follow-workspace 7"
+
+[[keybind]]
+key = "alt+8"
+action = "workspace 8"
+
+[[keybind]]
+key = "alt+shift+8"
+action = "move-follow-workspace 8"
+
+[[keybind]]
+key = "alt+9"
+action = "workspace 9"
+
+[[keybind]]
+key = "alt+shift+9"
+action = "move-follow-workspace 9"

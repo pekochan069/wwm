@@ -1,0 +1,185 @@
+namespace wwm_core
+
+/// Result of classifying a Win32 window against built-in heuristics and user rules.
+@derive(Eq, Show)
+pub struct WindowDecision {
+    pub manage: bool
+    pub initial_state: WindowState
+    pub target_workspace: Option<str>
+    pub float_width: Option<i32>
+    pub float_height: Option<i32>
+    pub center_float: bool
+    pub corner: Option<CornerPreference>
+    pub border_color: Option<u32>
+}
+
+pub fn WindowDecision.ignored() -> WindowDecision {
+    WindowDecision {
+        manage: false
+        initial_state: .Floating
+        target_workspace: .None
+        float_width: .None
+        float_height: .None
+        center_float: false
+        corner: .None
+        border_color: .None
+    }
+}
+
+/// Evaluates built-in Windows shell/UWP/popup safety filters first, then applies
+/// matching user `WindowRule`s in declaration order.
+pub fn classify_window(info: WindowInfo, rules: Vec<WindowRule>) -> WindowDecision {
+    // 1. Hard ignore: shell infrastructure, cloaked UWP background frames, invisible, or our own overlay.
+    if is_system_ignored_class(info.class_name) {
+        return WindowDecision.ignored()
+    }
+    if !info.is_visible || info.is_cloaked {
+        return WindowDecision.ignored()
+    }
+    if info.is_tool_window {
+        return WindowDecision.ignored()
+    }
+    // Tiny popups / tooltips / 0x0 helper windows.
+    if !info.is_minimized && (info.rect.w < 60 || info.rect.h < 40) {
+        return WindowDecision.ignored()
+    }
+    // Topmost overlay windows without normal app frame (e.g. IME candidate bars, game overlays).
+    if info.is_topmost && (info.is_popup || info.has_owner) {
+        return WindowDecision.ignored()
+    }
+
+    // 2. Default heuristic: dialogs, owned popups, non-resizable windows float cleanly instead of breaking tiles.
+    let initial_state: WindowState = if info.is_minimized {
+        .Minimized
+    } else if info.has_owner || info.is_popup || !info.can_resize || is_default_floating_class(info.class_name) {
+        .Floating
+    } else if info.rect.w < 240 && info.rect.h < 180 {
+        .Floating
+    } else {
+        .Tiled
+    }
+
+    let decision = WindowDecision {
+        manage: true
+        initial_state
+        target_workspace: .None
+        float_width: .None
+        float_height: .None
+        center_float: false
+        corner: .None
+        border_color: .None
+    }
+
+    // 3. Apply user-configured rules in order (later matching rules override earlier ones).
+    for r in rules {
+        if rule_matches(r, info) {
+            if r.ignore {
+                return WindowDecision.ignored()
+            }
+            if r.floating && !(decision.initial_state is .Minimized) {
+                decision.initial_state = .Floating
+            }
+            if r.workspace is .Some(ws) {
+                decision.target_workspace = .Some(ws.clone())
+            }
+            if r.float_width is .Some(fw) {
+                decision.float_width = .Some(fw)
+            }
+            if r.float_height is .Some(fh) {
+                decision.float_height = .Some(fh)
+            }
+            if r.center_float {
+                decision.center_float = true
+            }
+            if r.corner is .Some(c) {
+                decision.corner = .Some(c)
+            }
+            if r.border_color is .Some(bc) {
+                decision.border_color = .Some(bc)
+            }
+        }
+    }
+    decision
+}
+
+priv fn is_system_ignored_class(cls: str) -> bool {
+    cls == "Progman"
+        || cls == "WorkerW"
+        || cls == "Shell_TrayWnd"
+        || cls == "Shell_SecondaryTrayWnd"
+        || cls == "NotifyIconOverflowWindow"
+        || cls == "Windows.UI.Core.CoreWindow"
+        || cls == "ForegroundStaging"
+        || cls == "Xaml_WindowedPopupClass"
+        || cls == "ApplicationManager_ImmersiveShellWindow"
+        || cls == "MultitaskingViewFrame"
+        || cls == "TaskListThumbnailWnd"
+        || cls == "WwmBorderOverlay"
+        || cls == "WwmMessageWindow"
+        || cls == "PseudoConsoleWindow"
+        || cls == "tooltips_class32"
+        || cls == "IME"
+        || cls == "MSCTFIME UI"
+}
+
+priv fn is_default_floating_class(cls: str) -> bool {
+    cls == "#32770"
+        || cls == "OperationStatusWindow"
+        || cls == "Credential Dialog Xaml Host"
+        || cls == "XamlExplorerHostIslandWindow"
+}
+
+pub fn rule_matches(rule: WindowRule, info: WindowInfo) -> bool {
+    if rule.exe is .Some(pat) {
+        if !glob_match_ci(pat, info.exe_name) {
+            return false
+        }
+    }
+    if rule.class_name is .Some(pat) {
+        if !glob_match_ci(pat, info.class_name) {
+            return false
+        }
+    }
+    if rule.title is .Some(pat) {
+        if !glob_match_ci(pat, info.title) {
+            return false
+        }
+    }
+    // A rule with no predicates does not match everything by accident.
+    rule.exe.is_some() || rule.class_name.is_some() || rule.title.is_some()
+}
+
+/// Case-insensitive ASCII glob matcher supporting `*` and `?`.
+pub fn glob_match_ci(pattern: str, text: str) -> bool {
+    let plen = pattern.len()
+    let tlen = text.len()
+    let pi: u64 = 0
+    let ti: u64 = 0
+    let star_pi: u64 = std.u64.MAX
+    let star_ti: u64 = 0
+
+    while ti < tlen {
+        if pi < plen && pattern.byte(pi) == '*' {
+            star_pi = pi
+            star_ti = ti
+            pi += 1
+        } else if pi < plen && (pattern.byte(pi) == '?' || ascii_lower(pattern.byte(pi)) == ascii_lower(text.byte(ti))) {
+            pi += 1
+            ti += 1
+        } else if star_pi != std.u64.MAX {
+            pi = star_pi + 1
+            star_ti += 1
+            ti = star_ti
+        } else {
+            return false
+        }
+    }
+    while pi < plen && pattern.byte(pi) == '*' {
+        pi += 1
+    }
+    pi == plen
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+}

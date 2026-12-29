@@ -1,0 +1,263 @@
+namespace wwm
+
+priv struct Desktop {
+    state: wwm_core.WmState
+    animator: wwm_core.Animator
+    targets: Vec<wwm_core.WindowPlacement>
+    border: Option<wwm_core.BorderTarget>
+    source: str
+    path: str
+    hover: u64
+    running: bool
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+priv fn Desktop.frame(mut d: Desktop, now: u64) needs { wwm_win32.Win32 } {
+    let items = d.targets.clone()
+    let positions = d.animator.tick(now)
+    for (id, rect) in positions {
+        for p in mut items {
+            if p.window_id == id { p.visible_rect = rect; break }
+        }
+    }
+    let b = d.state.config.border
+    wwm_win32.Win32.apply(items, d.state.config.hide_method, b.enabled && b.use_dwm)
+    wwm_win32.Win32.border(d.border)
+}
+
+priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.Win32, std.sys.Clock, std.sys.Stdio } {
+    if p.quit_requested { d.running = false; return }
+    if p.close_window is .Some(id) { wwm_win32.Win32.close_window(id) }
+    if p.exec_command is .Some(cmd) {
+        if !wwm_win32.Win32.launch(cmd) { std.sys.Stdio.eprintln("wwm: CreateProcess failed") }
+    }
+    let now = now_ms()
+    let c = d.state.config
+    wwm_win32.Win32.sync_keys(c.keybinds, d.state.mode)
+    if !c.animation_enabled { d.animator.clear() }
+    for target in p.placements {
+        if !target.visible { d.animator.remove(target.window_id); continue }
+        if c.animation_enabled {
+            for old in d.targets {
+                if old.window_id == target.window_id && old.visible && old.visible_rect != target.visible_rect {
+                    d.animator.animate(target.window_id, old.visible_rect, target.visible_rect, now, c.animation_duration_ms)
+                    break
+                }
+            }
+        }
+    }
+    d.targets = p.placements.clone()
+    d.border = p.border
+    d.frame(now)
+    if p.focus_window is .Some(id) { wwm_win32.Win32.focus(id, d.state.config.cursor_follows_focus) }
+}
+
+priv fn Desktop.refresh(mut d: Desktop) needs { wwm_win32.Win32, std.sys.Clock, std.sys.Stdio } {
+    let monitors = wwm_win32.Win32.list_monitors()
+    if monitors.is_empty() { return }
+    let _ = d.state.on_monitors_changed(monitors)
+    let _ = d.state.reconcile(wwm_win32.Win32.list_windows())
+    let p = d.state.on_window_focused(wwm_win32.Win32.foreground())
+    d.apply(p)
+}
+
+priv fn Desktop.reload(mut d: Desktop, force: bool) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } {
+    let source = std.sys.Fs.read_text(d.path) catch {
+        std.sys.IoError { .. } => {
+            if force { std.sys.Stdio.eprintln("wwm: cannot read config") }
+            return
+        }
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("wwm: expected UTF-8"); return }
+    }
+    if !force && !wwm_config.changed(d.source, source) { return }
+    d.source = source.clone()
+    let config = wwm_config.parse(source) catch {
+        wwm_config.ConfigError { line, message } => {
+            std.sys.Stdio.eprintln("wwm: line $line $message")
+            return
+        }
+    }
+    if config.ipc_port != d.state.config.ipc_port {
+        std.sys.Stdio.eprintln("wwm: port change requires restart")
+        config.ipc_port = d.state.config.ipc_port
+    }
+    let _ = d.state.reload(move config)
+    d.refresh()
+}
+
+priv fn Desktop.dispatch(mut d: Desktop, p: wwm_core.ApplyPlan) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } {
+    if p.reload_requested { d.reload(true) }
+    else if p.reconcile_requested { d.refresh() }
+    else { d.apply(p) }
+}
+
+priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } {
+    let id = e.id
+    if e.kind == 13 { d.running = false; return }
+    if e.kind == 12 { d.refresh(); return }
+    if e.kind == 11 {
+        let p = d.state.on_key_pressed(wwm_core.KeyStroke { mods: e.mods, vk: e.vk })
+        d.dispatch(p)
+        return
+    }
+    let i = d.state.index(id)
+    let known = i < d.state.windows.len()
+    if e.kind == 3 {
+        if known {
+            d.animator.remove(id)
+            let p = d.state.on_window_destroyed(id)
+            d.apply(p)
+        }
+        return
+    }
+    if e.kind == 4 {
+        if known {
+            let p = d.state.on_window_focused(id)
+            d.apply(p)
+        } else {
+            d.border = .None
+            wwm_win32.Win32.border(.None)
+        }
+        return
+    }
+    if e.kind == 5 { d.animator.remove(id); return }
+    if e.kind == 7 {
+        if d.border is .Some(b) {
+            if b.window_id == id { wwm_win32.Win32.border(d.border) }
+        }
+        if !known || d.animator.is_active() { return }
+    }
+    let .Some(info) = wwm_win32.Win32.window(id) else { return }
+    if e.kind == 7 || e.kind == 10 {
+        if known {
+            d.state.windows[i].info.title = info.title.clone()
+            d.state.windows[i].info.rect = info.rect
+            d.state.windows[i].info.frame_insets = info.frame_insets
+        }
+        return
+    }
+    if e.kind == 2 && info.is_visible && !info.is_cloaked { return }
+    if !known && (e.kind != 1 || !wwm_core.classify_window(info, d.state.config.rules).manage) { return }
+    let p = match e.kind {
+        1 => d.state.on_window_shown(info)
+        2 => d.state.on_window_destroyed(id)
+        6 => d.state.on_window_moved_sized(info)
+        8 => d.state.on_window_minimized(id)
+        9 => d.state.on_window_restored(info)
+        _ => return
+    }
+    d.apply(p)
+}
+
+priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } fails { std.sys.IoError } {
+    let server = wwm_ipc.Server.open(d.state.config.ipc_port)?
+    defer server.close()
+    if !wwm_win32.Win32.start() {
+        std.sys.Stdio.eprintln("wwm: failed to install Windows hooks")
+        return 1
+    }
+    defer wwm_win32.Win32.shutdown()
+    d.refresh()
+    let check_at = now_ms() + 750
+    let render_at = now_ms()
+    while d.running {
+        wwm_win32.Win32.pump_messages(if d.animator.is_active() { 8 } else { 20 })
+        let events = wwm_win32.Win32.poll_events()
+        for e in events {
+            d.event(e)
+            if !d.running { break }
+        }
+        if !d.running { break }
+        let actions = server.poll(d.state)
+        for a in actions {
+            let p = d.state.dispatch_action(a)
+            d.dispatch(p)
+            if !d.running { break }
+        }
+        if d.state.config.focus_follows_mouse {
+            let hover = wwm_win32.Win32.hover()
+            if d.hover != hover && d.state.index(hover) < d.state.windows.len() {
+                wwm_win32.Win32.focus(hover, false)
+            }
+            d.hover = hover
+        }
+        let now = now_ms()
+        if now >= check_at { d.reload(false); check_at = now + 750 }
+        if now >= render_at && d.animator.is_active() { d.frame(now); render_at = now + 15 }
+        server.publish(d.state.drain_events())
+    }
+    0
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } fails { std.sys.IoError } {
+    let path = "wwm.toml"
+    let probe = false
+    let dry = false
+    let init = false
+    let explicit = false
+    let i: u64 = 0
+    while i < args.len() {
+        match args[i] {
+            "--help" => {
+                std.sys.Stdio.write_out("wwm [--config PATH] [--probe | --dry-run | --init-config [PATH]]\nWithout flags starts tiling. Alt+Shift+E quits. Ctrl+C restores hidden windows.\n")?
+                return 0
+            }
+            "--probe" => probe = true
+            "--dry-run" => dry = true
+            "--init-config" => {
+                init = true
+                if i + 1 < args.len() && !args[i+1].starts_with("--") { i += 1; path = args[i].clone() }
+            }
+            "--config" => {
+                i += 1
+                if i >= args.len() { return 2 }
+                path = args[i].clone()
+                explicit = true
+            }
+            _ => { std.sys.Stdio.eprintln("wwm: unknown argument, see --help"); return 2 }
+        }
+        i += 1
+    }
+    let _ = wwm_win32.Win32.init_dpi()
+    if probe {
+        let monitors = wwm_win32.Win32.list_monitors()
+        let windows = wwm_win32.Win32.list_windows()
+        std.sys.Stdio.write_out("Read-only probe: ${monitors.len()} monitors, ${windows.len()} windows\n")?
+        for m in monitors {
+            std.sys.Stdio.write_out("${m.name} ${m.bounds.w}x${m.bounds.h} at (${m.bounds.x},${m.bounds.y}) work=${m.work_area.w}x${m.work_area.h} dpi=${m.dpi} primary=${m.is_primary}\n")?
+        }
+        return 0
+    }
+    let exists = std.sys.Fs.exists(path)?
+    if init {
+        if exists { std.sys.Stdio.eprintln("wwm: refusing to overwrite $path"); return 2 }
+        std.sys.write_text(path, wwm_config.default_toml())?
+        return 0
+    }
+    let source = if exists || explicit {
+        std.sys.Fs.read_text(path) catch {
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("wwm: expected UTF-8"); return 2 }
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("wwm: cannot read $path"); return 2 }
+        }
+    } else { wwm_config.default_toml() }
+    let config = wwm_config.parse(source) catch {
+        wwm_config.ConfigError { line, message } => { std.sys.Stdio.eprintln("$path line $line $message"); return 2 }
+    }
+    let state = wwm_core.WmState.new(move config)
+    if dry {
+        let _ = state.on_monitors_changed(wwm_win32.Win32.list_monitors())
+        let _ = state.reconcile(wwm_win32.Win32.list_windows())
+        std.sys.Stdio.write_out(state.json("state"))?
+        return 0
+    }
+    let desktop = Desktop { state, animator: wwm_core.Animator.new(), targets: [], border: .None,
+        source, path, hover: 0, running: true }
+    desktop.run()?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } {
+    run(std.os.args()) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("wwm: file, console or IPC error, check config path and port"); 1 }
+    }
+}

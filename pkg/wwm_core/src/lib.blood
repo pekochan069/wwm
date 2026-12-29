@@ -1,0 +1,389 @@
+namespace wwm_core
+
+/// Screen-space rectangle in physical pixels.
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: i32
+    pub y: i32
+    pub w: i32
+    pub h: i32
+}
+
+pub fn Rect.new(x: i32, y: i32, w: i32, h: i32) -> Rect {
+    Rect { x, y, w, h }
+}
+
+pub fn Rect.empty() -> Rect {
+    Rect { x: 0, y: 0, w: 0, h: 0 }
+}
+
+pub fn Rect.right(r: Rect) -> i32 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> i32 { r.y + r.h }
+pub fn Rect.center_x(r: Rect) -> i32 { r.x + r.w / 2 }
+pub fn Rect.center_y(r: Rect) -> i32 { r.y + r.h / 2 }
+pub fn Rect.is_valid(r: Rect) -> bool { r.w > 0 && r.h > 0 }
+
+pub fn Rect.inset(r: Rect, ins: Insets) -> Rect {
+    let nw = r.w - ins.left - ins.right
+    let nh = r.h - ins.top - ins.bottom
+    Rect {
+        x: r.x + ins.left
+        y: r.y + ins.top
+        w: if nw > 1 { nw } else { 1 }
+        h: if nh > 1 { nh } else { 1 }
+    }
+}
+
+/// Compensates for Windows 10/11 DWM invisible resize borders so the visible
+/// frame lands exactly on the target rect.
+pub fn Rect.expand_for_frame(r: Rect, frame: Insets) -> Rect {
+    Rect {
+        x: r.x - frame.left
+        y: r.y - frame.top
+        w: r.w + frame.left + frame.right
+        h: r.h + frame.top + frame.bottom
+    }
+}
+
+pub fn Rect.contains_point(r: Rect, px: i32, py: i32) -> bool {
+    px >= r.x && px < r.right() && py >= r.y && py < r.bottom()
+}
+
+pub fn Rect.intersects(a: Rect, b: Rect) -> bool {
+    a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
+}
+
+pub fn Rect.lerp_permille(a: Rect, b: Rect, t: i32) -> Rect {
+    let clamped = if t < 0 { 0 } else if t > 1000 { 1000 } else { t }
+    Rect {
+        x: a.x + ((b.x - a.x).to_i64() * clamped.to_i64() / 1000).to_i32()
+        y: a.y + ((b.y - a.y).to_i64() * clamped.to_i64() / 1000).to_i32()
+        w: a.w + ((b.w - a.w).to_i64() * clamped.to_i64() / 1000).to_i32()
+        h: a.h + ((b.h - a.h).to_i64() * clamped.to_i64() / 1000).to_i32()
+    }
+}
+
+/// Four-sided pixel insets (gaps, bar padding, or DWM frame margins).
+@derive(Copy, Eq, Show)
+pub struct Insets {
+    pub top: i32
+    pub right: i32
+    pub bottom: i32
+    pub left: i32
+}
+
+pub fn Insets.zero() -> Insets {
+    Insets { top: 0, right: 0, bottom: 0, left: 0 }
+}
+
+pub fn Insets.all(px: i32) -> Insets {
+    Insets { top: px, right: px, bottom: px, left: px }
+}
+
+pub fn Insets.scale_dpi(ins: Insets, dpi: u32) -> Insets {
+    Insets {
+        top: scale_px(ins.top, dpi)
+        right: scale_px(ins.right, dpi)
+        bottom: scale_px(ins.bottom, dpi)
+        left: scale_px(ins.left, dpi)
+    }
+}
+
+/// Scales a 96-DPI logical pixel count for the monitor's effective DPI.
+pub fn scale_px(px: i32, dpi: u32) -> i32 {
+    let eff = if dpi < 48 { 96 } else { dpi }
+    ((px.to_i64() * eff.to_i64() + 48) / 96).to_i32()
+}
+
+@derive(Copy, Eq, Show)
+pub enum Direction {
+    Left
+    Right
+    Up
+    Down
+}
+
+pub fn Direction.parse(s: str) -> Option<Direction> {
+    if s == "left" || s == "h" { return .Some(.Left) }
+    if s == "right" || s == "l" { return .Some(.Right) }
+    if s == "up" || s == "k" { return .Some(.Up) }
+    if s == "down" || s == "j" { return .Some(.Down) }
+    .None
+}
+
+pub fn Direction.name(d: Direction) -> str {
+    match d {
+        .Left => "left"
+        .Right => "right"
+        .Up => "up"
+        .Down => "down"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum SplitAxis {
+    Horizontal
+    Vertical
+}
+
+pub fn SplitAxis.toggle(a: SplitAxis) -> SplitAxis {
+    match a {
+        .Horizontal => .Vertical
+        .Vertical => .Horizontal
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum LayoutKind {
+    Tree
+    Dwindle
+    MasterStack
+    Columns
+    Monocle
+}
+
+pub fn LayoutKind.parse(s: str) -> Option<LayoutKind> {
+    if s == "tree" || s == "tiling" { return .Some(.Tree) }
+    if s == "dwindle" || s == "bsp" { return .Some(.Dwindle) }
+    if s == "master_stack" || s == "master-stack" || s == "master" { return .Some(.MasterStack) }
+    if s == "columns" || s == "cols" { return .Some(.Columns) }
+    if s == "monocle" || s == "max" { return .Some(.Monocle) }
+    .None
+}
+
+pub fn LayoutKind.name(k: LayoutKind) -> str {
+    match k {
+        .Tree => "tree"
+        .Dwindle => "dwindle"
+        .MasterStack => "master_stack"
+        .Columns => "columns"
+        .Monocle => "monocle"
+    }
+}
+
+pub fn LayoutKind.next(k: LayoutKind) -> LayoutKind {
+    match k {
+        .Tree => .Dwindle
+        .Dwindle => .MasterStack
+        .MasterStack => .Columns
+        .Columns => .Monocle
+        .Monocle => .Tree
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum WindowState {
+    Tiled
+    Floating
+    Fullscreen
+    Minimized
+}
+
+pub fn WindowState.name(s: WindowState) -> str {
+    match s {
+        .Tiled => "tiled"
+        .Floating => "floating"
+        .Fullscreen => "fullscreen"
+        .Minimized => "minimized"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum CornerPreference {
+    Default
+    Square
+    Round
+    RoundSmall
+}
+
+pub fn CornerPreference.parse(s: str) -> Option<CornerPreference> {
+    if s == "default" { return .Some(.Default) }
+    if s == "square" || s == "none" { return .Some(.Square) }
+    if s == "round" || s == "rounded" { return .Some(.Round) }
+    if s == "round_small" || s == "small" { return .Some(.RoundSmall) }
+    .None
+}
+
+pub fn CornerPreference.to_dwm_u32(c: CornerPreference) -> u32 {
+    match c {
+        .Default => 0
+        .Square => 1
+        .Round => 2
+        .RoundSmall => 3
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum HideMethod {
+    Hide
+    Offscreen
+    Cloak
+}
+
+pub fn HideMethod.parse(s: str) -> Option<HideMethod> {
+    if s == "hide" { return .Some(.Hide) }
+    if s == "offscreen" { return .Some(.Offscreen) }
+    if s == "cloak" { return .Some(.Cloak) }
+    .None
+}
+
+/// Key modifier bitflags shared between config, core, and Win32 keyboard hook.
+pub const MOD_ALT: u32 = 1
+pub const MOD_CTRL: u32 = 2
+pub const MOD_SHIFT: u32 = 4
+pub const MOD_WIN: u32 = 8
+
+@derive(Copy, Eq, Hash, Show)
+pub struct KeyStroke {
+    pub mods: u32
+    pub vk: u32
+}
+
+/// Snapshot of a physical monitor from the OS.
+@derive(Eq, Show)
+pub struct MonitorInfo {
+    pub id: u64
+    pub name: str
+    pub bounds: Rect
+    pub work_area: Rect
+    pub dpi: u32
+    pub is_primary: bool
+}
+
+/// Snapshot of a Win32 top-level window from the OS.
+@derive(Eq, Show)
+pub struct WindowInfo {
+    pub id: u64
+    pub pid: u32
+    pub title: str
+    pub class_name: str
+    pub exe_name: str
+    pub rect: Rect
+    pub frame_insets: Insets
+    pub is_visible: bool
+    pub is_cloaked: bool
+    pub is_minimized: bool
+    pub is_maximized: bool
+    pub is_tool_window: bool
+    pub is_popup: bool
+    pub is_topmost: bool
+    pub is_elevated: bool
+    pub has_owner: bool
+    pub can_resize: bool
+    pub monitor_id: u64
+}
+
+pub fn WindowInfo.default_normal(id: u64, title: str, exe_name: str, monitor_id: u64) -> WindowInfo {
+    WindowInfo {
+        id
+        pid: 1000
+        title: title.clone()
+        class_name: "NormalWindowClass"
+        exe_name: exe_name.clone()
+        rect: Rect.new(100, 100, 800, 600)
+        frame_insets: Insets.zero()
+        is_visible: true
+        is_cloaked: false
+        is_minimized: false
+        is_maximized: false
+        is_tool_window: false
+        is_popup: false
+        is_topmost: false
+        is_elevated: false
+        has_owner: false
+        can_resize: true
+        monitor_id
+    }
+}
+
+/// Commands executed by the WM (from hotkeys, IPC, or CLI).
+@derive(Eq, Show)
+pub enum Action {
+    FocusDir(Direction)
+    MoveDir(Direction)
+    SwapDir(Direction)
+    Resize { dir: Direction, delta_px: i32 }
+    SetSplitAxis(SplitAxis)
+    ToggleSplitAxis
+    CycleLayout
+    SetLayout(LayoutKind)
+    ToggleFloating
+    ToggleFullscreen
+    CloseFocused
+    FocusWorkspace(str)
+    MoveToWorkspace(str)
+    MoveAndFollowWorkspace(str)
+    FocusMonitor(Direction)
+    MoveWindowToMonitor(Direction)
+    MoveWorkspaceToMonitor(Direction)
+    BalanceTree
+    EnterMode(str)
+    ExitMode
+    ReloadConfig
+    Reconcile
+    Exec(str)
+    Quit
+}
+
+/// Events emitted by the WM to IPC subscribers and status bars.
+@derive(Eq, Show)
+pub enum WmEvent {
+    WorkspaceFocused { workspace: str, monitor_id: u64 }
+    WindowFocused { window_id: u64, title: str, exe_name: str, workspace: str }
+    WindowManaged { window_id: u64, workspace: str }
+    WindowUnmanaged { window_id: u64 }
+    LayoutChanged { workspace: str, layout: LayoutKind }
+    ModeChanged { mode: str }
+    MonitorsChanged { count: u64 }
+    ConfigReloaded
+}
+
+/// A single window positioning instruction computed by the core engine.
+@derive(Copy, Eq, Show)
+pub struct WindowPlacement {
+    pub window_id: u64
+    /// Target visible rect (for border overlay / animation).
+    pub visible_rect: Rect
+    /// Target outer Win32 rect (expanded for DWM invisible borders).
+    pub outer_rect: Rect
+    pub visible: bool
+    pub topmost: bool
+    pub raise: bool
+    pub border_color: u32
+    pub corner: CornerPreference
+}
+
+/// Active focus border overlay target.
+@derive(Copy, Eq, Show)
+pub struct BorderTarget {
+    pub window_id: u64
+    pub rect: Rect
+    pub color: u32
+    pub width: i32
+    pub visible: bool
+}
+
+/// Pure execution plan produced by `WmState` for the platform layer to apply.
+pub struct ApplyPlan {
+    pub placements: Vec<WindowPlacement>
+    pub focus_window: Option<u64>
+    pub border: Option<BorderTarget>
+    pub close_window: Option<u64>
+    pub exec_command: Option<str>
+    pub reconcile_requested: bool
+    pub reload_requested: bool
+    pub quit_requested: bool
+}
+
+pub fn ApplyPlan.empty() -> ApplyPlan {
+    ApplyPlan {
+        placements: []
+        focus_window: .None
+        border: .None
+        close_window: .None
+        exec_command: .None
+        reconcile_requested: false
+        reload_requested: false
+        quit_requested: false
+    }
+}

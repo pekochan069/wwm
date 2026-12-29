@@ -1,0 +1,205 @@
+namespace wwm_core
+
+// Branches have id zero. Root always occupies slot zero.
+@derive(Copy)
+pub struct TreeNode {
+    pub id: u64
+    pub a: u64
+    pub b: u64
+    pub axis: SplitAxis
+    pub ratio: i32
+    pub rect: Rect
+}
+
+pub struct Tree {
+    pub nodes: Vec<TreeNode>
+    pub pending: Option<SplitAxis>
+}
+
+pub fn Tree.new() -> Tree { Tree { nodes: [], pending: .None } }
+
+priv fn leaf(id: u64) -> TreeNode {
+    TreeNode { id, a: 0, b: 0, axis: .Horizontal, ratio: 500, rect: Rect.empty() }
+}
+
+priv fn Tree.index(t: Tree, id: u64) -> u64 {
+    for i in 0..t.nodes.len() {
+        if t.nodes[i].id == id { return i }
+    }
+    t.nodes.len()
+}
+
+pub fn Tree.insert(mut t: Tree, id: u64, beside: u64, auto_axis: bool) {
+    if id == 0 || t.index(id) < t.nodes.len() { return }
+    let n = t.nodes.len()
+    if n == 0 { t.nodes.push(leaf(id)); return }
+    let i = t.index(beside)
+    if i == n || beside == 0 {
+        i = 0
+        while t.nodes[i].id == 0 { i = t.nodes[i].b }
+    }
+    let old = t.nodes[i]
+    let branch = leaf(0)
+    branch.a = n
+    branch.b = n + 1
+    if auto_axis && old.rect.h > old.rect.w { branch.axis = .Vertical }
+    if t.pending is .Some(axis) { branch.axis = axis; t.pending = .None }
+    t.nodes[i] = branch
+    t.nodes.push(old)
+    t.nodes.push(leaf(id))
+}
+
+priv fn Tree.parent(t: Tree, i: u64) -> u64 {
+    for j in 0..t.nodes.len() {
+        let p = t.nodes[j]
+        if p.id == 0 && (p.a == i || p.b == i) { return j }
+    }
+    0
+}
+
+pub fn Tree.remove(mut t: Tree, id: u64) {
+    let i = t.index(id)
+    if id == 0 || i == t.nodes.len() { return }
+    if i == 0 { t.nodes.clear(); return }
+    let j = t.parent(i)
+    let p = t.nodes[j]
+    let sibling = if p.a == i { p.b } else { p.a }
+    let replacement = t.nodes[sibling]
+    t.nodes[j] = replacement
+    // Compact in descending order, correcting both child references.
+    for slot in [p.b, p.a] {
+        let _ = t.nodes.try_remove(slot)
+        for k in 0..t.nodes.len() {
+            if t.nodes[k].a > slot { t.nodes[k].a -= 1 }
+            if t.nodes[k].b > slot { t.nodes[k].b -= 1 }
+        }
+    }
+}
+
+pub fn Tree.swap(mut t: Tree, a: u64, b: u64) {
+    let i = t.index(a)
+    let j = t.index(b)
+    if a != 0 && b != 0 && i < t.nodes.len() && j < t.nodes.len() {
+        t.nodes[i].id = b
+        t.nodes[j].id = a
+    }
+}
+
+pub fn Tree.balance(mut t: Tree) {
+    for node in mut t.nodes { node.ratio = 500 }
+}
+
+pub fn horizontal(d: Direction) -> bool { d == .Left || d == .Right }
+pub fn forward(d: Direction) -> bool { d == .Right || d == .Down }
+priv fn clamp(x: i32, lo: i32, hi: i32) -> i32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn Tree.resize(mut t: Tree, id: u64, d: Direction, pixels: i32) {
+    let i = t.index(id)
+    let split = t.nodes.len()
+    while i > 0 && i < t.nodes.len() {
+        let j = t.parent(i)
+        let p = t.nodes[j]
+        if (p.axis == .Horizontal) == horizontal(d) {
+            if (p.a == i) == forward(d) { split = j; break }
+            if split == t.nodes.len() { split = j }
+        }
+        i = j
+    }
+    if split == t.nodes.len() { return }
+    let p = t.nodes[split]
+    let a = t.nodes[p.a].rect
+    let b = t.nodes[p.b].rect
+    let len = if horizontal(d) { a.w + b.w } else { a.h + b.h }
+    if len > 160 { t.nodes[split].ratio = resized_ratio(p.ratio, d, pixels, len, 1) }
+}
+
+pub fn resized_ratio(ratio: i32, d: Direction, pixels: i32, span: i32, minimum: i32) -> i32 {
+    if span <= 0 { return ratio }
+    let delta = pixels.to_i64() * 1000 / span.to_i64()
+    let change = if forward(d) { delta } else { -delta }
+    clamp((ratio.to_i64() + change).to_i32(), minimum, 1000 - minimum)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Tile {
+    pub id: u64
+    pub rect: Rect
+}
+
+priv fn cut(r: Rect, across: bool, gap: i32, ratio: i32) -> (Rect, Rect) {
+    let extent = if across { r.w } else { r.h }
+    if extent <= 1 { return (r, r) }
+    let g = if extent > gap + 1 { gap } else { 0 }
+    let span = extent - g
+    let min_px = if span >= 160 { 80 } else { 1 }
+    let first = clamp((span.to_i64() * ratio.to_i64() / 1000).to_i32(), min_px, span - min_px)
+    let last = if span > first { span - first } else { 1 }
+    let a = r
+    let b = r
+    if across { a.w = first; b.x += first + g; b.w = last }
+    else { a.h = first; b.y += first + g; b.h = last }
+    (a, b)
+}
+
+priv fn Tree.arrange(mut t: Tree, i: u64, r: Rect, gap: i32, mut out: Vec<Tile>) {
+    t.nodes[i].rect = r
+    let p = t.nodes[i]
+    if p.id != 0 { out.push(Tile { id: p.id, rect: r }); return }
+    let (a, b) = cut(r, p.axis == .Horizontal, gap, p.ratio)
+    t.arrange(p.a, a, gap, mut out)
+    t.arrange(p.b, b, gap, mut out)
+}
+
+pub fn Tree.layout(mut t: Tree, area: Rect, dpi: u32, kind: LayoutKind, config: WmConfig) -> Vec<Tile> {
+    t.layout_with_ratio(area, dpi, kind, config, config.master_ratio_permille)
+}
+
+pub fn Tree.layout_with_ratio(mut t: Tree, area: Rect, dpi: u32, kind: LayoutKind, config: WmConfig, master_ratio: i32) -> Vec<Tile> {
+    let tiles: Vec<Tile> = []
+    if t.nodes.is_empty() { return tiles }
+    let r = area.inset(config.outer_gap.scale_dpi(dpi)).inset(config.bar_padding.scale_dpi(dpi))
+    let gap = scale_px(config.inner_gap, dpi)
+    t.arrange(0, r, gap, mut tiles)
+    if kind == .Tree { return tiles }
+    for i in 0..tiles.len() {
+        let remaining = (tiles.len() - i).to_i32()
+        if kind == .Monocle || remaining == 1 { tiles[i].rect = r; continue }
+        if kind == .Dwindle || (kind == .MasterStack && i == 0) {
+            let master = kind == .MasterStack
+            let ratio = if master { master_ratio } else { 500 }
+            let (a, b) = cut(r, master || r.w >= r.h, gap, ratio)
+            tiles[i].rect = a
+            r = b
+        } else {
+            let across = kind == .Columns
+            let span = if across { r.w } else { r.h }
+            let space = clamp((span - remaining) / (remaining - 1), 0, gap)
+            let size = clamp((span - space * (remaining - 1)) / remaining, 1, span)
+            tiles[i].rect = r
+            if span <= 1 { continue }
+            if across { tiles[i].rect.w = size; r.x += size + space; r.w -= size + space }
+            else { tiles[i].rect.h = size; r.y += size + space; r.h -= size + space }
+        }
+    }
+    tiles
+}
+
+pub fn find_neighbor(tiles: Vec<Tile>, id: u64, d: Direction) -> Option<u64> {
+    let best: Option<u64> = .None
+    let score = std.i64.MAX
+    for src in tiles {
+        if src.id != id { continue }
+        for dst in tiles {
+            let dx = dst.rect.center_x().to_i64() - src.rect.center_x().to_i64()
+            let dy = dst.rect.center_y().to_i64() - src.rect.center_y().to_i64()
+            let along = if horizontal(d) { dx } else { dy }
+            if along == 0 || (along > 0) != forward(d) { continue }
+            let cross = if horizontal(d) { dy } else { dx }
+            let dist = along * along + 4 * cross * cross
+            if dist < score { score = dist; best = .Some(dst.id) }
+        }
+    }
+    best
+}
