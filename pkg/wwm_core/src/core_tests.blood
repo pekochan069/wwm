@@ -514,3 +514,18 @@ test "glide retargets continuously then follows motion and clears on disable" {
     a.animate_border(left, right.rect, 230, 0, .Linear)
     assert !a.is_active()
 }
+
+test "glide follows resize of the same focused window" {
+    let a = Animator.new()
+    let cfg = AnimationConfig.default_config()
+    cfg.curve = .Linear
+    let target = BorderTarget { window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 3, visible: true }
+    a.animate_border(target, Rect.new(0, 0, 400, 300), 0, 100, .Linear)
+    let mid = a.tick_frame(50, .None).border
+    let resized = target
+    resized.rect = Rect.new(500, 0, 500, 300)
+    a.plan_transition(cfg, [], [], .Some(target), .Some(resized), 0, [], false, 50)
+    assert a.tick_frame(50, .None).border == mid
+    assert a.tick_frame(150, .None).border == .Some(resized)
+    assert !a.is_active()
+}
