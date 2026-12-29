@@ -1,0 +1,15 @@
+Package {
+    name: "wwm_bar_win32"
+    deps: [
+        Dep { name: "wwm_core" },
+        Dep { name: "wwm_bar" }
+    ]
+    ffi: Ffi {
+        symbols: ["wwm_bar_win32_*"]
+        windows: Link {
+            c_sources: ["c/wwm_bar_win32.c"]
+            include_dirs: ["c"]
+            libs: ["user32", "dwmapi", "gdi32", "shcore", "kernel32"]
+        }
+    }
+}

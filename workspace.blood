@@ -4,6 +4,9 @@ Workspace {
         "pkg/wwm_win32",
         "pkg/wwm_config",
         "pkg/wwm_ipc",
+        "pkg/wwm_bar",
+        "pkg/wwm_bar_win32",
+        "app/wwmbar",
         "app/wwm",
         "app/wwmctl",
     ]

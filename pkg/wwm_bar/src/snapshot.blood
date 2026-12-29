@@ -1,0 +1,112 @@
+namespace wwm_bar
+
+@derive(Eq, Show)
+pub struct BarMonitor {
+    pub id: u64
+    pub name: str
+    pub dpi: u32
+    pub is_primary: bool
+    pub bounds: wwm_core.Rect
+    pub work_area: wwm_core.Rect
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BarWorkspace {
+    pub name: str
+    pub layout: str
+    pub monitor: u64
+    pub active: bool
+    pub keep_alive: bool
+    pub focus: u64
+    pub fullscreen: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BarWindow {
+    pub id: u64
+    pub title: str
+    pub exe: str
+    pub workspace: str
+    pub floating: bool
+    pub minimized: bool
+}
+
+@derive(Eq, Show)
+pub struct BarSnapshot {
+    pub mode: str
+    pub paused: bool
+    pub workspace: str
+    pub focus: u64
+    pub bar_active: bool
+    pub bar_config: Option<wwm_core.BarConfig>
+    pub monitors: Vec<BarMonitor>
+    pub workspaces: Vec<BarWorkspace>
+    pub windows: Vec<BarWindow>
+}
+
+priv fn rect(c: std.json.Cursor) -> wwm_core.Rect fails { std.json.Bad } {
+    wwm_core.Rect.new(c.field("x")?.decode()?, c.field("y")?.decode()?,
+        c.field("width")?.decode()?, c.field("height")?.decode()?)
+}
+
+priv fn config(c: std.json.Cursor) -> wwm_core.BarConfig fails { std.json.Bad } {
+    wwm_core.BarConfig {
+        enabled: c.field("enabled")?.as_bool()?
+        position: if c.field("position")?.as_str()? == "bottom" { .Bottom } else { .Top }
+        height: c.field("height")?.decode()?
+        font_family: c.field("font_family")?.decode()?
+        font_size: c.field("font_size")?.decode()?
+        bg_color: c.field("bg_color")?.decode()?
+        fg_color: c.field("fg_color")?.decode()?
+        accent_color: c.field("accent_color")?.decode()?
+        muted_color: c.field("muted_color")?.decode()?
+        border_color: c.field("border_color")?.decode()?
+        urgent_color: c.field("urgent_color")?.decode()?
+        show_workspaces: c.field("show_workspaces")?.decode()?
+        show_layout: c.field("show_layout")?.decode()?
+        show_mode: c.field("show_mode")?.decode()?
+        show_paused: c.field("show_paused")?.decode()?
+        show_title: c.field("show_title")?.decode()?
+        show_cpu: c.field("show_cpu")?.decode()?
+        show_memory: c.field("show_memory")?.decode()?
+        show_battery: c.field("show_battery")?.decode()?
+        show_clock: c.field("show_clock")?.decode()?
+        show_date: c.field("show_date")?.decode()?
+    }
+}
+
+priv fn decode_snapshot(c: std.json.Cursor) -> BarSnapshot fails { std.json.Bad } {
+    let monitors: Vec<BarMonitor> = []
+    let items = c.field("monitors")?
+    while items.next_elem()? is .Some(m) {
+        monitors.push(BarMonitor {
+            id: m.field("id")?.as_u64()?
+            name: m.field("name")?.as_str()?
+            dpi: m.field("dpi")?.decode()?
+            is_primary: m.field("primary")?.as_bool()?
+            bounds: rect(m.field("bounds")?)?
+            work_area: rect(m.field("work_area")?)?
+        })
+    }
+    let bar_config: Option<wwm_core.BarConfig> = .None
+    if c.get_field("bar")? is .Some(b) { bar_config = .Some(config(b)?) }
+    BarSnapshot {
+        mode: c.field("mode")?.as_str()?
+        paused: c.field("paused")?.as_bool()?
+        workspace: c.field("workspace")?.as_str()?
+        focus: c.field("focus")?.as_u64()?
+        bar_active: c.bool_or("bar_active", false)?
+        bar_config, monitors
+        workspaces: c.field("workspaces")?.decode()?
+        windows: c.field("windows")?.decode()?
+    }
+}
+
+pub fn parse_snapshot(json: str) -> Option<BarSnapshot> {
+    let input = std.json.Cursor.new(json)
+    let doc = input.next_doc() catch { std.json.Bad { .. } => return .None }
+    let .Some(root) = doc else { return .None }
+    let result = decode_snapshot(root) catch { std.json.Bad { .. } => return .None }
+    if !input.at_end() { return .None }
+    .Some(result)
+}

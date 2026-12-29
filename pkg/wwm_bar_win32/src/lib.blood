@@ -1,0 +1,210 @@
+namespace wwm_bar_win32
+
+@repr(C)
+@derive(Copy)
+priv struct RawBar {
+    priv x: i32
+    priv y: i32
+    priv w: i32
+    priv h: i32
+    priv dpi: u32
+    priv visible: u32
+    priv first: u64
+    priv count: u64
+}
+
+@repr(C)
+@derive(Copy)
+priv struct RawSegment {
+    priv zone: u32
+    priv kind: u32
+    priv clickable: u32
+    priv text_offset: u64
+    priv text_len: u64
+}
+
+@repr(C)
+@derive(Copy)
+priv struct RawTheme {
+    priv bg: u32
+    priv fg: u32
+    priv accent: u32
+    priv muted: u32
+    priv border: u32
+    priv urgent: u32
+    priv bottom: u32
+    priv font_size: i32
+    priv font_len: u64
+}
+
+@repr(C)
+@derive(Copy)
+priv struct RawMonitor {
+    priv id: u64
+    priv x: i32
+    priv y: i32
+    priv w: i32
+    priv h: i32
+    priv wx: i32
+    priv wy: i32
+    priv ww: i32
+    priv wh: i32
+    priv dpi: u32
+    priv primary: u32
+}
+
+@repr(C)
+@derive(Copy)
+priv struct RawMetrics {
+    priv cpu: u32
+    priv mem: u32
+    priv battery: u32
+    priv has_battery: u32
+    priv charging: u32
+    priv year: u32
+    priv month: u32
+    priv day: u32
+    priv hour: u32
+    priv minute: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct BarEvent {
+    pub kind: u32
+    pub a: u32
+    pub b: u32
+}
+
+priv extern service BarWin32Ffi {
+    fn init_dpi() -> i32 = "wwm_bar_win32_init_dpi"
+    fn hide_console() = "wwm_bar_win32_hide_console"
+    fn exe_dir(mut out: [u8]) -> i32 = "wwm_bar_win32_exe_dir"
+    fn full_path(path: [u8], mut out: [u8]) -> i32 = "wwm_bar_win32_full_path"
+    fn start(parent_pid: u32) -> i32 = "wwm_bar_win32_start"
+    fn parent_alive() -> i32 = "wwm_bar_win32_parent_alive"
+    fn shutdown() = "wwm_bar_win32_shutdown"
+    fn monitors(mut out: [RawMonitor]) -> i32 = "wwm_bar_win32_monitors"
+    fn metrics(mut out: [RawMetrics]) = "wwm_bar_win32_metrics"
+    fn sync(bars: [RawBar], segments: [RawSegment], text: [u8], theme: [RawTheme]) = "wwm_bar_win32_sync"
+    fn pump_messages(timeout_ms: u32) = "wwm_bar_win32_pump_messages"
+    fn poll_events(mut out: [BarEvent]) -> i32 = "wwm_bar_win32_poll_events"
+}
+
+priv fn flag(value: bool) -> u32 { if value { 1 } else { 0 } }
+
+priv fn kind_id(kind: wwm_bar.SegmentKind) -> u32 {
+    match kind {
+        .WorkspaceActive => 0
+        .WorkspaceOccupied => 1
+        .WorkspaceEmpty => 2
+        .Layout => 3
+        .Mode => 4
+        .Paused => 5
+        .StatusLive => 6
+        .Title => 7
+        .Cpu => 8
+        .Memory => 9
+        .Battery => 10
+        .Clock => 11
+        .Disconnected => 12
+    }
+}
+
+pub service BarWin32 default BarWin32.Live {
+    fn init_dpi() -> bool
+    fn hide_console()
+    fn exe_dir() -> str
+    fn full_path(path: str) -> str
+    fn start(parent_pid: u32) -> bool
+    fn parent_alive() -> bool
+    fn shutdown()
+    fn monitors() -> Vec<wwm_core.MonitorInfo>
+    fn poll_metrics() -> wwm_bar.SystemMetrics
+    fn sync(bars: Vec<wwm_bar.MonitorBar>, config: wwm_core.BarConfig)
+    fn pump_messages(timeout_ms: u32)
+    fn poll_events() -> Vec<BarEvent>
+}
+
+pub layer BarWin32.Live: BarWin32 needs { BarWin32Ffi } {
+    fn init_dpi() -> bool { BarWin32Ffi.init_dpi() != 0 }
+    fn hide_console() { BarWin32Ffi.hide_console() }
+    fn exe_dir() -> str {
+        let bytes = std.bytes.Bytes.zeroed(98304)
+        let n = BarWin32Ffi.exe_dir(mut bytes.slice_mut(0, 98304))
+        bytes.truncate(n.to_u64())
+        bytes.to_str() ?? ""
+    }
+    fn full_path(path: str) -> str {
+        let bytes = std.bytes.Bytes.zeroed(98304)
+        let n = BarWin32Ffi.full_path(std.bytes.of_str(path), mut bytes.slice_mut(0, 98304))
+        bytes.truncate(n.to_u64())
+        bytes.to_str() ?? ""
+    }
+    fn start(parent_pid: u32) -> bool { BarWin32Ffi.start(parent_pid) != 0 }
+    fn parent_alive() -> bool { BarWin32Ffi.parent_alive() != 0 }
+    fn shutdown() { BarWin32Ffi.shutdown() }
+    fn pump_messages(timeout_ms: u32) { BarWin32Ffi.pump_messages(timeout_ms) }
+    fn poll_events() -> Vec<BarEvent> {
+        let buf: Vec<BarEvent> = Vec.with_capacity(128)
+        for _ in 0..128 { buf.push(BarEvent { kind: 0, a: 0, b: 0 }) }
+        let n = BarWin32Ffi.poll_events(mut buf.items.slice_mut(0, 128))
+        buf.truncate(n.to_u64())
+        buf
+    }
+    fn monitors() -> Vec<wwm_core.MonitorInfo> {
+        let buf: Vec<RawMonitor> = Vec.with_capacity(16)
+        for _ in 0..16 {
+            buf.push(RawMonitor { id: 0, x: 0, y: 0, w: 0, h: 0, wx: 0, wy: 0, ww: 0, wh: 0, dpi: 0, primary: 0 })
+        }
+        let n = BarWin32Ffi.monitors(mut buf.items.slice_mut(0, 16))
+        let result: Vec<wwm_core.MonitorInfo> = []
+        for i in 0..n.to_u64() {
+            let r = buf[i]
+            result.push(wwm_core.MonitorInfo {
+                id: r.id, name: "display${r.id}", dpi: r.dpi, is_primary: r.primary != 0
+                bounds: wwm_core.Rect.new(r.x, r.y, r.w, r.h)
+                work_area: wwm_core.Rect.new(r.wx, r.wy, r.ww, r.wh)
+            })
+        }
+        result
+    }
+    fn poll_metrics() -> wwm_bar.SystemMetrics {
+        let buf: Vec<RawMetrics> = [RawMetrics { cpu: 0, mem: 0, battery: 0, has_battery: 0, charging: 0, year: 0, month: 0, day: 0, hour: 0, minute: 0 }]
+        BarWin32Ffi.metrics(mut buf.items.slice_mut(0, 1))
+        let r = buf[0]
+        wwm_bar.SystemMetrics {
+            cpu_pct: r.cpu, mem_pct: r.mem
+            battery_pct: if r.has_battery != 0 { .Some(r.battery) } else { .None }
+            battery_charging: r.charging != 0
+            year: r.year, month: r.month, day: r.day, hour: r.hour, minute: r.minute
+        }
+    }
+    fn sync(bars: Vec<wwm_bar.MonitorBar>, config: wwm_core.BarConfig) {
+        let raw: Vec<RawBar> = []
+        let segments: Vec<RawSegment> = []
+        let text = std.bytes.Bytes.new()
+        text.push_str(config.font_family)
+        let theme = RawTheme {
+            bg: config.bg_color, fg: config.fg_color, accent: config.accent_color
+            muted: config.muted_color, border: config.border_color, urgent: config.urgent_color
+            bottom: flag(config.position == .Bottom), font_size: config.font_size, font_len: text.len()
+        }
+        for bar in bars {
+            let r = bar.rect
+            raw.push(RawBar {
+                x: r.x, y: r.y, w: r.w, h: r.h, dpi: bar.dpi, visible: flag(bar.visible)
+                first: segments.len(), count: bar.segments.len()
+            })
+            for seg in bar.segments {
+                let zone: u32 = match seg.zone { .Left => 0, .Center => 1, .Right => 2 }
+                segments.push(RawSegment {
+                    zone, kind: kind_id(seg.kind), clickable: flag(seg.action != .None)
+                    text_offset: text.len(), text_len: seg.text.len()
+                })
+                text.push_str(seg.text)
+            }
+        }
+        BarWin32Ffi.sync(raw, segments, text, [move theme])
+    }
+}

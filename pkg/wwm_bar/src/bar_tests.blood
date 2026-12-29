@@ -1,0 +1,140 @@
+namespace wwm_bar
+
+test "truncate Unicode scalar prefixes without splitting characters" {
+    assert truncate_chars("abcdef", 3) == "abc..."
+    assert truncate_chars("한글🖥文", 3) == "한글🖥..."
+    assert truncate_chars("한글", 2) == "한글"
+    assert truncate_chars("한", 0) == "..."
+    assert truncate_chars("", 0) == ""
+}
+
+test "dispatch clicks in workspace focus order" {
+    assert click_commands(.FocusWorkspace("docs"), "1") == ["dispatch workspace docs"]
+    assert click_commands(.CycleLayoutOnWorkspace("1"), "1") == ["dispatch cycle-layout"]
+    assert click_commands(.CycleLayoutOnWorkspace("2"), "1") == ["dispatch workspace 2", "dispatch cycle-layout"]
+    assert click_commands(.TogglePause, "1") == ["dispatch toggle-pause"]
+    assert click_commands(.None, "1").is_empty()
+}
+
+priv fn display(id: u64, x: i32, dpi: u32) -> wwm_core.MonitorInfo {
+    wwm_core.MonitorInfo {
+        id, name: "screen$id", dpi, is_primary: x == 0
+        bounds: wwm_core.Rect.new(x, 0, 1600, 900)
+        work_area: wwm_core.Rect.new(x, 10, 1600, 850)
+    }
+}
+
+test "decode the full state wire format and reject non snapshots" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    let _ = s.on_monitors_changed([display(33, -1600, 144)])
+    let _ = s.on_window_shown(wwm_core.WindowInfo.default_normal(77, "문서 📝", "editor", 33))
+    let _ = s.dispatch_action(.ToggleFullscreen)
+    s.mode = "resize"
+    s.paused = true
+    s.bar_active = true
+    s.config.bar.position = .Bottom
+    s.config.bar.show_cpu = false
+    s.config.bar.font_family = "맑은 고딕"
+    let parsed = parse_snapshot(s.json("state"))
+    assert parsed.is_some()
+    let .Some(a) = parsed else { return }
+    assert a.mode == "resize" && a.paused && a.bar_active
+    assert a.bar_config == .Some(s.config.bar.clone())
+    assert a.focus == 77 && a.workspace == a.workspaces[0].name
+    assert a.monitors[0].id == 33 && a.monitors[0].dpi == 144 && !a.monitors[0].is_primary
+    assert a.monitors[0].work_area == wwm_core.Rect.new(-1600, 10, 1600, 850)
+    assert a.workspaces[0].active && a.workspaces[0].fullscreen == 77 && a.workspaces[0].focus == 77
+    assert a.windows[0] == BarWindow { id: 77, title: "문서 📝", exe: "editor", workspace: a.workspace.clone(), floating: false, minimized: false }
+    assert parse_snapshot(s.json("windows")).is_none()
+    assert parse_snapshot("{").is_none()
+}
+
+priv fn sample() -> SystemMetrics {
+    SystemMetrics { cpu_pct: 12, mem_pct: 48, battery_pct: .Some(85), battery_charging: true,
+        year: 2026, month: 2, day: 9, hour: 7, minute: 5 }
+}
+
+test "offline bars use fallback work areas and formatted system widgets" {
+    let c = wwm_core.BarConfig.default_config()
+    c.position = .Bottom
+    let m = sample()
+    let bars = build_monitor_bars(.None, [display(42, -1600, 144), display(81, 0, 96)], c, m)
+    assert bars.len() == 2
+    assert bars[0].monitor_id == 42 && bars[0].visible && bars[1].visible
+    assert bars[0].rect == wwm_core.Rect.new(-1600, 815, 1600, 45)
+    assert bars[1].rect == wwm_core.Rect.new(0, 830, 1600, 30)
+    let seg = bars[0].segments
+    assert seg.len() == 5 && seg[0].kind == .Disconnected && seg[0].text == "wwm offline"
+    assert seg[1].zone == .Right && seg[1].text == "CPU 12%" && seg[2].text == "RAM 48%"
+    assert seg[3].text == "BAT 85%+" && seg[4].text == "02-09 07:05"
+    assert format_clock(m, .TimeOnly) == "07:05"
+    assert format_clock(m, .DateOnly) == "02-09"
+    m.battery_charging = false
+    assert format_battery(m) == .Some("BAT 85%")
+    m.battery_pct = .None
+    assert build_monitor_bars(.None, [display(1, 0, 96)], c, m)[0].segments.len() == 4
+}
+
+test "monitor local workspace badges focus titles fullscreen and widget switches" {
+    let snap = BarSnapshot {
+        mode: "resize", paused: true, workspace: "A", focus: 5, bar_active: true, bar_config: .None
+        monitors: [
+            BarMonitor { id: 77, dpi: 96, name: "one", is_primary: true, bounds: display(77, 0, 96).bounds, work_area: display(77, 0, 96).work_area },
+            BarMonitor { id: 51, dpi: 144, name: "two", is_primary: false, bounds: display(51, -1600, 144).bounds, work_area: display(51, -1600, 144).work_area }
+        ]
+        workspaces: [
+            BarWorkspace { name: "A", monitor: 0, active: true, keep_alive: true, layout: "tree", focus: 5, fullscreen: 5 },
+            BarWorkspace { name: "B", monitor: 1, active: true, keep_alive: true, layout: "columns", focus: 8, fullscreen: 0 },
+            BarWorkspace { name: "C", monitor: 1, active: false, keep_alive: true, layout: "tree", focus: 9, fullscreen: 0 },
+            BarWorkspace { name: "D", monitor: 1, active: false, keep_alive: true, layout: "tree", focus: 0, fullscreen: 0 }
+        ]
+        windows: [
+            BarWindow { id: 5, workspace: "A", exe: "", title: "first", floating: false, minimized: false },
+            BarWindow { id: 8, workspace: "B", exe: "editor", title: "문서", floating: false, minimized: false },
+            BarWindow { id: 9, workspace: "C", exe: "cmd", title: "", floating: true, minimized: true }
+        ]
+    }
+    let c = wwm_core.BarConfig.default_config()
+    let bars = build_monitor_bars(.Some(snap.clone()), [], c, sample())
+    assert bars.len() == 2
+    assert !bars[0].visible && bars[1].visible && bars[1].monitor_id == 51
+    assert bars[0].rect == wwm_core.Rect.new(0, 10, 1600, 30)
+    assert bars[1].rect == wwm_core.Rect.new(-1600, 10, 1600, 45)
+    assert bars[0].segments[1].kind == .Layout && bars[0].segments[4].text == "first"
+    let items = bars[1].segments
+    assert items[0].kind == .WorkspaceActive && items[0].text == "B"
+    assert items[1].kind == .WorkspaceOccupied && items[1].action == .FocusWorkspace("C")
+    assert items[2].kind == .WorkspaceEmpty && items[2].text == "D"
+    assert items[3].kind == .Layout && items[3].text == "columns" && items[3].action == .CycleLayoutOnWorkspace("B")
+    assert items[4].kind == .Mode && items[4].text == "RESIZE"
+    assert items[5].kind == .Paused && items[5].action == .TogglePause
+    assert items[6].zone == .Center && items[6].text == "editor — 문서"
+    assert items[7].kind == .Cpu && items[10].kind == .Clock
+    snap.paused = false
+    snap.mode = "default"
+    let live = build_monitor_bars(.Some(snap.clone()), [], c, sample())
+    assert live[1].segments[4].kind == .StatusLive && live[1].segments[4].action == .TogglePause
+    snap.mode = "resize"
+    c.show_workspaces = false
+    c.show_layout = false
+    c.show_mode = false
+    c.show_paused = false
+    c.show_title = false
+    c.show_cpu = false
+    c.show_memory = false
+    c.show_battery = false
+    c.show_date = false
+    c.show_clock = false
+    assert build_monitor_bars(.Some(move snap), [], c, sample())[1].segments.is_empty()
+}
+
+test "accept a standalone snapshot without bar settings and reject trailing data" {
+    let line = """
+        {"mode":"default","paused":false,"workspace":"one","focus":0,"monitors":[],"workspaces":[],"windows":[]}
+        """
+    let parsed = parse_snapshot(line)
+    assert parsed.is_some()
+    let .Some(s) = parsed else { return }
+    assert s.bar_config.is_none() && !s.bar_active
+    assert parse_snapshot("$line {}").is_none()
+}
