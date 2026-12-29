@@ -645,6 +645,11 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
             if s.focus_target(j, id, d) is .Some(target) { let _ = s.on_window_focused(target) }
             else if s.adjacent_workspace(d) is .Some(dest) { s.select(dest) }
         }
+        .Flip(target) => {
+            if old == .Tree && !s.workspaces[j].floating.contains(id) {
+                let _ = s.workspaces[j].tree.flip(id, target)
+            }
+        }
         .SwapDir(d) => {
             let tiles = s.tiles(j)
             if find_neighbor(tiles, id, d) is .Some(target) { s.workspaces[j].tree.swap(id, target) }
