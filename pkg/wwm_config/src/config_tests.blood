@@ -128,3 +128,21 @@ test "cycle layout accepts an optional workspace" {
     assert parse_action("cycle-layout 6") == .Some(.CycleLayoutWorkspace("6"))
     assert parse_action("cycle-layout Work desk") == .Some(.CycleLayoutWorkspace("Work desk"))
 }
+
+test "rule workspace rejects empty and padded names" {
+    for name in [" 1 ", ""] {
+        let result = try parse("[[rule]]\nworkspace = '$name'")
+        assert result.is_err()
+    }
+}
+
+test "workspace declarations and rules limit names to 256 bytes" {
+    let name = ""
+    for _ in 0..128 { name.push("é") }
+    assert name.len() == 256
+    for field in ["[[workspace]]\nname", "[[rule]]\nworkspace"] {
+        let _ = parse("$field = '$name'")?
+        let result = try parse("$field = '${name}x'")
+        assert result.is_err()
+    }
+}

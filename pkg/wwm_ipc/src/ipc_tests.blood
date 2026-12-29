@@ -192,3 +192,18 @@ test "slow bar receives only the latest unsent frame after any partial frame" {
         assert lines == [first, latest]
     }
 }
+
+test "bar stream disconnects on an oversized newline terminated frame" {
+    provide { std.sys.Net.Live } {
+        let server = Server.open(0)?
+        defer server.close()
+        let stream = BarStream.open(server.port()?)?
+        defer stream.close()
+        let chunk = ""
+        for _ in 0..1024 { chunk.push("x") }
+        for _ in 0..1024 { stream.input.push_str(chunk) }
+        stream.input.push_str("x\n")
+        assert stream.poll_line().is_none()
+        assert !stream.is_connected()
+    }
+}

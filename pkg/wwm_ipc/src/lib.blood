@@ -276,6 +276,7 @@ priv fn BarStream.read_line(mut stream: BarStream) -> Option<str> needs { std.sy
         let bytes = stream.input.view_of()
         for i in start..bytes.len() {
             if bytes[i] == 10 {
+                if i > 1048576 { stream.close(); return .None }
                 let line = std.text.from_utf8_slice(bytes[0..i])?
                 let rest = std.bytes.Bytes.new()
                 rest.push_bytes(bytes[i+1..bytes.len()])
