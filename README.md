@@ -42,6 +42,8 @@ Quit from the tray, press Alt+Shift+E or use `wwmctl dispatch quit`. Normal shut
 | --- | --- |
 | Alt + H/J/K/L or arrows | Focus left/down/up/right |
 | Alt + Shift + H/J/K/L | Swap tiles |
+| Alt + Shift + X | Swap left and right groups at the nearest horizontal tree split |
+| Alt + Shift + Y | Swap top and bottom groups at the nearest vertical tree split |
 | Alt + 1–9 | Select workspace |
 | Alt + Shift + 1–9 | Send window and follow |
 | Alt + V | Change the next tree split |

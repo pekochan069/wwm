@@ -187,6 +187,14 @@ key = "alt+shift+l"
 action = "swap right"
 
 [[keybind]]
+key = "alt+shift+x"
+action = "flip horizontal"
+
+[[keybind]]
+key = "alt+shift+y"
+action = "flip vertical"
+
+[[keybind]]
 key = "alt+v"
 action = "toggle-split"
 
