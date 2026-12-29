@@ -91,6 +91,10 @@ priv fn decode_snapshot(c: std.json.Cursor) -> BarSnapshot fails { std.json.Bad,
         }
         if monitor.dpi < 48 || monitor.dpi > 960 || !valid_rect(monitor.bounds) ||
             !valid_rect(monitor.work_area) { fail InvalidSnapshot {} }
+        let work = monitor.work_area
+        let bounds = monitor.bounds
+        if work.x < bounds.x || work.y < bounds.y || work.right() > bounds.right() ||
+            work.bottom() > bounds.bottom() { fail InvalidSnapshot {} }
         monitors.push(move monitor)
     }
     let bar_config: Option<wwm_core.BarConfig> = .None

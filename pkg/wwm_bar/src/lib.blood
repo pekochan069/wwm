@@ -74,15 +74,21 @@ pub fn build_monitor_bars(snapshot: Option<BarSnapshot>, fallback_monitors: Vec<
     }
     for mon in fallback_monitors {
         let bar = new_bar(mon.id, mon.dpi, mon.work_area, config)
-        bar.add(.Left, .Disconnected, "wwm offline", .None)
-        bar.widgets(config, metrics)
+        if bar.visible {
+            bar.add(.Left, .Disconnected, "wwm offline", .None)
+            bar.widgets(config, metrics)
+        }
         bars.push(move bar)
     }
     bars
 }
 
 priv fn new_bar(id: u64, dpi: u32, work: wwm_core.Rect, c: wwm_core.BarConfig) -> MonitorBar {
-    let h = std.num.clamp(wwm_core.scale_px(c.height, dpi), 1, work.h)
+    if work.w <= 0 || work.h <= 0 {
+        return MonitorBar { monitor_id: id, dpi, rect: wwm_core.Rect.empty(), visible: false, segments: [] }
+    }
+    let scaled = wwm_core.scale_px(std.num.clamp(c.height, 0, 96), std.num.min(dpi, 960))
+    let h = std.num.clamp(scaled, 1, work.h)
     let y = if c.position == .Top { work.y } else { work.bottom() - h }
     MonitorBar { monitor_id: id, dpi, rect: wwm_core.Rect.new(work.x, y, work.w, h), visible: true, segments: [] }
 }

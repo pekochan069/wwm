@@ -825,3 +825,19 @@ test "cycle layout on another monitor preserves current workspace and focus" {
     assert s.revision == before + 1
     assert s.drain_events() == [.LayoutChanged { workspace: "6", layout: next }]
 }
+
+test "refocusing current workspace publishes transient layout reset" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let layout = s.config.default_layout
+    let _ = s.dispatch_action(.CycleLayoutWorkspace("2"))
+    assert !s.workspaces[1].active && s.workspaces[1].layout != layout
+    let _ = s.drain_events()
+    let before = s.revision
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    assert s.workspaces[1].layout == layout
+    assert s.revision == before + 1
+    assert s.drain_events().contains(.LayoutChanged { workspace: "2", layout })
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    assert s.revision == before + 1
+}

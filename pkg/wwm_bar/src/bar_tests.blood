@@ -154,3 +154,25 @@ test "snapshot rejects invalid bar settings and monitor geometry" {
         assert parse_snapshot(bad).is_none()
     }
 }
+
+test "snapshot rejects work areas beyond monitor bounds" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    let mon = display(33, 0, 96)
+    for work in [wwm_core.Rect.new(0, 100000, 1600, 850), wwm_core.Rect.new(-1, 10, 1600, 850),
+        wwm_core.Rect.new(0, -1, 1600, 850), wwm_core.Rect.new(1, 10, 1600, 850)] {
+        mon.work_area = work
+        let _ = s.on_monitors_changed([mon.clone()])
+        assert parse_snapshot(s.json("state")).is_none()
+    }
+}
+
+test "fallback bar hides on a degenerate work area" {
+    let mon = display(1, 0, 96)
+    let c = wwm_core.BarConfig.default_config()
+    for work in [wwm_core.Rect.new(0, 0, 1600, 0), wwm_core.Rect.new(0, 0, 0, 900)] {
+        mon.work_area = work
+        let bars = build_monitor_bars(.None, [mon.clone()], c, sample())
+        assert bars.len() == 1 && !bars[0].visible
+        assert bars[0].rect == wwm_core.Rect.empty() && bars[0].segments.is_empty()
+    }
+}

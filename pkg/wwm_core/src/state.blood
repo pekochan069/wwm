@@ -202,7 +202,7 @@ priv fn WmState.select(mut s: WmState, j: u64) {
                 if c.layout is .Some(k) { kind = k }
             }
         }
-        s.workspaces[i].layout = kind
+        s.set_layout(i, kind)
         s.workspaces[i].master_ratio = s.config.master_ratio_permille
         s.workspaces[i].tree.pending = .None
     }

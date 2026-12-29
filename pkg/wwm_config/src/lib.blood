@@ -164,6 +164,12 @@ priv fn uncomment(s: str) -> str {
     s.trim()
 }
 
+priv fn workspace_name(v: str, line: u64) -> str fails { ConfigError } {
+    let name = string_value(v, line)?
+    if name.is_empty() || name.len() > 256 || name != name.trim() { fail invalid(line, "workspace name") }
+    name
+}
+
 priv fn string_value(s: str, line: u64) -> str fails { ConfigError } {
     if s.len() >= 2 && s.starts_with("'") && s.ends_with("'") { return s[1..s.len()-1].clone() }
     let value: str = std.json.decode(s) catch { std.json.Bad { .. } => fail invalid(line, "quoted string") }
@@ -320,8 +326,7 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
             "[animation].duration_ms" => c.animation.duration_ms = number(v, line, 0, 5000)?.to_u32()
             "[ipc].port" => c.ipc_port = number(v, line, 1, 65535)?.to_u16()
             "[[workspace]].name" => {
-                let name = string_value(v, line)?
-                if name.is_empty() || name != name.trim() { fail invalid(line, "workspace name") }
+                let name = workspace_name(v, line)?
                 for i in 0..index {
                     if c.workspaces[i].name == name { fail invalid(line, "duplicate workspace $name") }
                 }
@@ -339,7 +344,7 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
             "[[rule]].title" => c.rules[index].title = .Some(string_value(v, line)?)
             "[[rule]].ignore" => c.rules[index].ignore = boolean(v, line)?
             "[[rule]].floating" => c.rules[index].floating = boolean(v, line)?
-            "[[rule]].workspace" => c.rules[index].workspace = .Some(string_value(v, line)?)
+            "[[rule]].workspace" => c.rules[index].workspace = .Some(workspace_name(v, line)?)
             "[[rule]].float_width" => c.rules[index].float_width = .Some(number(v, line, 1, 10000)?)
             "[[rule]].float_height" => c.rules[index].float_height = .Some(number(v, line, 1, 10000)?)
             "[[rule]].center_float" => c.rules[index].center_float = boolean(v, line)?
