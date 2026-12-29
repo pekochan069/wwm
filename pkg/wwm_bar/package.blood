@@ -1,0 +1,4 @@
+Package {
+    name: "wwm_bar"
+    deps: [Dep { name: "wwm_core" }]
+}

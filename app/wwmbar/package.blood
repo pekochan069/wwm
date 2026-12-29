@@ -1,0 +1,11 @@
+Package {
+    name: "wwmbar"
+    entry: "wwmbar.main"
+    deps: [
+        Dep { name: "wwm_core" },
+        Dep { name: "wwm_config" },
+        Dep { name: "wwm_ipc" },
+        Dep { name: "wwm_bar" },
+        Dep { name: "wwm_bar_win32", allow_ffi: true }
+    ]
+}

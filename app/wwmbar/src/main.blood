@@ -1,0 +1,149 @@
+namespace wwmbar
+
+priv struct Options {
+    port: u16
+    parent_pid: u32
+    path: str
+    foreground: bool
+}
+
+priv fn options(args: Vec<str>) -> Option<Options> {
+    let opts = Options { port: 0, parent_pid: 0, path: "", foreground: false }
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if arg == "-f" || arg == "--foreground" { opts.foreground = true; continue }
+        if i == args.len() { return .None }
+        let value = args[i]
+        i += 1
+        match arg {
+            "--config" => {
+                if value.is_empty() { return .None }
+                opts.path = value.clone()
+            }
+            "--port" => {
+                let n = std.num.parse_u64(value) ?? 0
+                if n == 0 || n > 65535 { return .None }
+                opts.port = n.to_u16()
+            }
+            "--parent-pid" => {
+                let n = std.num.parse_u64(value) ?? 0
+                if n == 0 || n > 4294967295 { return .None }
+                opts.parent_pid = n.to_u32()
+            }
+            _ => return .None
+        }
+    }
+    .Some(move opts)
+}
+
+priv fn config_path() -> str needs { std.sys.Env, std.sys.Fs, wwm_bar_win32.BarWin32 } {
+    if std.sys.Fs.exists("wwm.toml") ?? false { return wwm_bar_win32.BarWin32.full_path("wwm.toml") }
+    let exe = wwm_bar_win32.BarWin32.exe_dir()
+    let nearby = "$exe\\wwm.toml"
+    if !exe.is_empty() && (std.sys.Fs.exists(nearby) ?? false) { return nearby }
+    if std.sys.Env.var("APPDATA") is .Some(dir) {
+        let path = "$dir\\wwm\\wwm.toml"
+        if std.sys.Fs.exists(path) ?? false { return path }
+    }
+    ""
+}
+
+priv fn click(port: u16, event: wwm_bar_win32.BarEvent, bars: Vec<wwm_bar.MonitorBar>,
+    snapshot: Option<wwm_bar.BarSnapshot>) needs { std.sys.Net } {
+    let .Some(s) = snapshot else { return }
+    let .Some(bar) = bars.get_view(event.a.to_u64()) else { return }
+    let .Some(segment) = bar.segments.get_view(event.b.to_u64()) else { return }
+    for command in wwm_bar.click_commands(segment.action, s.workspace) {
+        if !wwm_ipc.dispatch_once(port, command) { break }
+    }
+}
+
+priv fn connect(port: u16) -> Option<wwm_ipc.BarStream> needs { std.sys.Net } {
+    let stream = wwm_ipc.BarStream.open(port) catch { std.sys.IoError { .. } => return .None }
+    .Some(move stream)
+}
+
+priv fn run(port: u16, move config: wwm_core.BarConfig) needs { std.sys.Net, std.sys.Clock, wwm_bar_win32.BarWin32 } {
+    let stream: Option<wwm_ipc.BarStream> = .None
+    let snapshot: Option<wwm_bar.BarSnapshot> = .None
+    let bars: Vec<wwm_bar.MonitorBar> = []
+    let monitors = wwm_bar_win32.BarWin32.monitors()
+    let metrics = wwm_bar_win32.BarWin32.poll_metrics()
+    let sample_at = std.sys.Clock.now() / 1000000 + 1000
+    let retry_at: u64 = 0
+    let dirty = true
+    while wwm_bar_win32.BarWin32.parent_alive() {
+        let quit = for event in wwm_bar_win32.BarWin32.poll_events() {
+            if event.kind == 3 { break true }
+            if event.kind == 2 {
+                monitors = wwm_bar_win32.BarWin32.monitors()
+                dirty = true
+            }
+            if event.kind == 1 { click(port, event, bars, snapshot) }
+        } else { false }
+        if quit { break }
+        let now = std.sys.Clock.now() / 1000000
+        if stream.is_none() && now >= retry_at {
+            stream = connect(port)
+            retry_at = now + 500
+        }
+        if std.mem.replace(mut stream, .None) is .Some(client) {
+            while client.poll_line() is .Some(line) {
+                if wwm_bar.parse_snapshot(line) is .Some(state) {
+                    if state.bar_config is .Some(theme) { config = theme.clone() }
+                    snapshot = .Some(move state)
+                    dirty = true
+                }
+            }
+            if client.is_connected() { stream = .Some(move client) }
+            else {
+                snapshot = .None
+                monitors = wwm_bar_win32.BarWin32.monitors()
+                retry_at = now + 500
+                dirty = true
+            }
+        }
+        if now >= sample_at {
+            metrics = wwm_bar_win32.BarWin32.poll_metrics()
+            sample_at = now + 1000
+            dirty = true
+        }
+        if dirty {
+            bars = wwm_bar.build_monitor_bars(snapshot, monitors, config, metrics)
+            wwm_bar_win32.BarWin32.sync(bars, config)
+            dirty = false
+        }
+        wwm_bar_win32.BarWin32.pump_messages(16)
+    }
+    if stream is .Some(client) { client.close() }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_bar_win32.BarWin32 } {
+    let args = std.os.args()
+    let usage = "wwmbar [--port PORT] [--config PATH] [--parent-pid PID] [--foreground | -f] [--help]"
+    if args.contains("--help") {
+        std.sys.Stdio.write_out("$usage\n") catch { std.sys.IoError { .. } => return 1 }
+        return 0
+    }
+    let .Some(opts) = options(args) else { std.sys.Stdio.eprintln(usage); return 2 }
+    let _ = wwm_bar_win32.BarWin32.init_dpi()
+    let path = if opts.path.is_empty() { config_path() } else { opts.path.clone() }
+    let config = wwm_core.WmConfig.default_config()
+    if !path.is_empty() {
+        let source = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("wwmbar: cannot read $path"); return 2 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("wwmbar: invalid UTF-8 in $path"); return 2 }
+        }
+        config = wwm_config.parse(source) catch {
+            wwm_config.ConfigError { line, message } => { std.sys.Stdio.eprintln("$path line $line $message"); return 2 }
+        }
+    }
+    let port = if opts.port == 0 { config.ipc_port } else { opts.port }
+    if !opts.foreground { wwm_bar_win32.BarWin32.hide_console() }
+    if !wwm_bar_win32.BarWin32.start(opts.parent_pid) { return 1 }
+    defer wwm_bar_win32.BarWin32.shutdown()
+    run(port, config.bar.clone())
+    0
+}

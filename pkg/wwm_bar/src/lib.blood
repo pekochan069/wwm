@@ -1,0 +1,177 @@
+namespace wwm_bar
+
+pub fn truncate_chars(s: str, max_chars: u64) -> str {
+    let end: u64 = 0
+    for _ in 0..max_chars {
+        if end == s.len() { return s.clone() }
+        end += std.text.decode_char(s, end).len
+    }
+    if end == s.len() { s.clone() } else { "${s[0..end]}..." }
+}
+
+@derive(Eq, Show)
+pub enum BarClickAction { None, FocusWorkspace(str), CycleLayoutOnWorkspace(str), TogglePause }
+
+pub fn click_commands(action: BarClickAction, current_workspace: str) -> Vec<str> {
+    match action {
+        .None => []
+        .FocusWorkspace(name) => ["dispatch workspace $name"]
+        .CycleLayoutOnWorkspace(ws) => {
+            let commands: Vec<str> = []
+            if ws != current_workspace { commands.push("dispatch workspace $ws") }
+            commands.push("dispatch cycle-layout")
+            commands
+        }
+        .TogglePause => ["dispatch toggle-pause"]
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct SystemMetrics {
+    pub cpu_pct: u32
+    pub mem_pct: u32
+    pub battery_pct: Option<u32>
+    pub battery_charging: bool
+    pub year: u32
+    pub month: u32
+    pub day: u32
+    pub hour: u32
+    pub minute: u32
+}
+
+@derive(Copy, Eq, Show)
+pub enum BarZone { Left, Center, Right }
+
+@derive(Copy, Eq, Show)
+pub enum SegmentKind {
+    WorkspaceActive, WorkspaceOccupied, WorkspaceEmpty, Layout, Mode, Paused,
+    StatusLive, Title, Cpu, Memory, Battery, Clock, Disconnected
+}
+
+@derive(Eq, Show)
+pub struct BarSegment {
+    pub zone: BarZone
+    pub kind: SegmentKind
+    pub text: str
+    pub action: BarClickAction
+}
+
+@derive(Eq, Show)
+pub struct MonitorBar {
+    pub monitor_id: u64
+    pub dpi: u32
+    pub rect: wwm_core.Rect
+    pub visible: bool
+    pub segments: Vec<BarSegment>
+}
+
+pub fn build_monitor_bars(snapshot: Option<BarSnapshot>, fallback_monitors: Vec<wwm_core.MonitorInfo>,
+    config: wwm_core.BarConfig, metrics: SystemMetrics) -> Vec<MonitorBar> {
+    let bars: Vec<MonitorBar> = []
+    if snapshot is .Some(s) {
+        for i in 0..s.monitors.len() {
+            let mon = s.monitors[i]
+            let bar = new_bar(mon.id, mon.dpi, mon.work_area, config)
+            bar.desktop(s, i, config)
+            bar.widgets(config, metrics)
+            bars.push(move bar)
+        }
+        return bars
+    }
+    for mon in fallback_monitors {
+        let bar = new_bar(mon.id, mon.dpi, mon.work_area, config)
+        bar.add(.Left, .Disconnected, "wwm offline", .None)
+        bar.widgets(config, metrics)
+        bars.push(move bar)
+    }
+    bars
+}
+
+priv fn new_bar(id: u64, dpi: u32, work: wwm_core.Rect, c: wwm_core.BarConfig) -> MonitorBar {
+    let h = wwm_core.scale_px(c.height, dpi)
+    let y = if c.position == .Top { work.y } else { work.bottom() - h }
+    MonitorBar { monitor_id: id, dpi, rect: wwm_core.Rect.new(work.x, y, work.w, h), visible: true, segments: [] }
+}
+
+priv fn MonitorBar.add(mut bar: MonitorBar, zone: BarZone, kind: SegmentKind, move text: str, move action: BarClickAction) {
+    bar.segments.push(BarSegment { zone, kind, text, action })
+}
+
+priv fn two(n: u32) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+@derive(Copy, Eq, Show)
+pub enum ClockStyle { DateTime, DateOnly, TimeOnly }
+
+pub fn format_clock(m: SystemMetrics, style: ClockStyle) -> str {
+    match style {
+        .DateTime => "${two(m.month)}-${two(m.day)} ${two(m.hour)}:${two(m.minute)}"
+        .DateOnly => "${two(m.month)}-${two(m.day)}"
+        .TimeOnly => "${two(m.hour)}:${two(m.minute)}"
+    }
+}
+
+pub fn format_cpu(m: SystemMetrics) -> str { "CPU ${m.cpu_pct}%" }
+pub fn format_mem(m: SystemMetrics) -> str { "RAM ${m.mem_pct}%" }
+
+pub fn format_battery(m: SystemMetrics) -> Option<str> {
+    let .Some(pct) = m.battery_pct else { return .None }
+    if m.battery_charging { .Some("BAT $pct%+") } else { .Some("BAT $pct%") }
+}
+
+priv fn MonitorBar.widgets(mut bar: MonitorBar, c: wwm_core.BarConfig, m: SystemMetrics) {
+    if c.show_cpu { bar.add(.Right, .Cpu, format_cpu(m), .None) }
+    if c.show_memory { bar.add(.Right, .Memory, format_mem(m), .None) }
+    if c.show_battery {
+        if format_battery(m) is .Some(text) { bar.add(.Right, .Battery, move text, .None) }
+    }
+    if c.show_date && c.show_clock { bar.add(.Right, .Clock, format_clock(m, .DateTime), .None) }
+    else if c.show_date { bar.add(.Right, .Clock, format_clock(m, .DateOnly), .None) }
+    else if c.show_clock { bar.add(.Right, .Clock, format_clock(m, .TimeOnly), .None) }
+}
+
+
+priv fn workspace_kind(ws: BarWorkspace, windows: Vec<BarWindow>) -> SegmentKind {
+    if ws.active { return .WorkspaceActive }
+    for window in windows {
+        if window.workspace == ws.name { return .WorkspaceOccupied }
+    }
+    .WorkspaceEmpty
+}
+
+priv fn title(window: BarWindow) -> str {
+    if window.exe.is_empty() { return window.title.clone() }
+    if window.title.is_empty() { return window.exe.clone() }
+    "${window.exe} — ${window.title}"
+}
+
+priv fn MonitorBar.desktop(mut bar: MonitorBar, s: BarSnapshot, monitor: u64, c: wwm_core.BarConfig) {
+    let focus: u64 = 0
+    for ws in s.workspaces {
+        if ws.monitor != monitor { continue }
+        if c.show_workspaces {
+            bar.add(.Left, workspace_kind(ws, s.windows), ws.name.clone(), .FocusWorkspace(ws.name.clone()))
+        }
+    }
+    for ws in s.workspaces {
+        if ws.monitor != monitor || !ws.active { continue }
+        bar.visible = ws.fullscreen == 0
+        focus = ws.focus
+        if c.show_layout { bar.add(.Left, .Layout, ws.layout.clone(), .CycleLayoutOnWorkspace(ws.name.clone())) }
+        break
+    }
+    if c.show_mode && !s.mode.is_empty() && s.mode != "default" {
+        bar.add(.Left, .Mode, std.text.ascii_upper_str(s.mode), .None)
+    }
+    if c.show_paused {
+        if s.paused { bar.add(.Left, .Paused, "PAUSED", .TogglePause) }
+        else { bar.add(.Left, .StatusLive, "LIVE", .TogglePause) }
+    }
+    if c.show_title && focus != 0 {
+        for window in s.windows {
+            if window.id != focus { continue }
+            let text = title(window)
+            if !text.is_empty() { bar.add(.Center, .Title, truncate_chars(text, 72), .None) }
+            break
+        }
+    }
+}
