@@ -9,21 +9,41 @@ priv struct Desktop {
     path: str
     hover: u64
     running: bool
+    initialized: bool
+    autostart: bool
+    explicit_config: bool
+    ready_event: str
+    last_ws: u64
+    last_mon: u64
+    drag_override: Option<(u64, wwm_core.Rect)>
 }
 
 priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
 
 priv fn Desktop.frame(mut d: Desktop, now: u64) needs { wwm_win32.Win32 } {
     let items = d.targets.clone()
-    let positions = d.animator.tick(now)
-    for (id, rect) in positions {
+    let was_active = d.animator.is_active()
+    let frame = d.animator.tick_frame(now, d.border)
+    for (id, rect) in frame.windows {
         for p in mut items {
             if p.window_id == id { p.visible_rect = rect; break }
         }
     }
     let b = d.state.config.border
     wwm_win32.Win32.apply(items, d.state.config.hide_method, b.enabled && b.use_dwm)
-    wwm_win32.Win32.border(d.border)
+    if was_active { wwm_win32.Win32.border_at(frame.border) }
+    else { wwm_win32.Win32.border(d.border) }
+}
+
+priv fn Desktop.sync_tray(d: Desktop) needs { wwm_win32.Win32 } {
+    let enabled = d.state.config.animation.enabled
+    let tip = "wwm - Paused"
+    if !d.state.paused {
+        let ws = d.state.workspaces[d.state.current]
+        tip = "wwm - WS ${ws.name} [${ws.layout.name()}]"
+    }
+    if !enabled { tip.push(" (anim off)") }
+    wwm_win32.Win32.tray_update(d.state.paused, enabled, d.autostart, tip)
 }
 
 priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.Win32, std.sys.Clock, std.sys.Stdio } {
@@ -35,22 +55,41 @@ priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.W
     let now = now_ms()
     let c = d.state.config
     wwm_win32.Win32.sync_keys(c.keybinds, d.state.mode, d.state.paused)
-    if !c.animation.enabled { d.animator.clear() }
-    for target in p.placements {
-        if !target.visible { d.animator.remove(target.window_id); continue }
-        if c.animation.enabled {
-            for old in d.targets {
-                if old.window_id == target.window_id && old.visible && old.visible_rect != target.visible_rect {
-                    d.animator.animate(target.window_id, old.visible_rect, target.visible_rect, now, c.animation.duration_ms)
-                    break
-                }
-            }
-        }
+    if d.state.paused {
+        d.animator.clear()
+        d.border = .None
+        wwm_win32.Win32.border(.None)
+        d.sync_tray()
+        return
     }
+    let current = d.state.current
+    let monitor = d.state.workspaces[current].monitor
+    let direction: i32 = 0
+    if d.initialized && monitor == d.last_mon && current != d.last_ws {
+        direction = if current > d.last_ws { 1 } else { -1 }
+    }
+    d.last_ws = current
+    d.last_mon = monitor
+    if d.drag_override is .Some(drop) {
+        for old in mut d.targets {
+            if old.window_id == drop.0 { old.visible_rect = drop.1; break }
+        }
+        d.drag_override = .None
+    }
+    let areas: Vec<(u64, wwm_core.Rect, u32)> = []
+    for target in p.placements {
+        if !target.visible { continue }
+        let i = d.state.index(target.window_id)
+        let ws = d.state.windows[i].ws
+        let m = d.state.monitors[d.state.workspaces[ws].monitor]
+        areas.push((target.window_id, m.work_area, m.dpi))
+    }
+    d.animator.plan_transition(c.animation, d.targets, p.placements, d.border, p.border, direction, areas, d.initialized, now)
     d.targets = p.placements.clone()
     d.border = p.border
     d.frame(now)
     if p.focus_window is .Some(id) { wwm_win32.Win32.focus(id, d.state.config.cursor_follows_focus) }
+    d.sync_tray()
 }
 
 priv fn Desktop.refresh(mut d: Desktop) needs { wwm_win32.Win32, std.sys.Clock, std.sys.Stdio } {
@@ -94,6 +133,28 @@ priv fn Desktop.dispatch(mut d: Desktop, p: wwm_core.ApplyPlan) needs { std.sys.
 
 priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } {
     let id = e.id
+    if e.kind == 14 {
+        match e.vk {
+            1 | 2 => {
+                let action: wwm_core.Action = if e.vk == 1 { .TogglePause } else { .ToggleAnimation }
+                let p = d.state.dispatch_action(action)
+                d.dispatch(p)
+            }
+            3 => {
+                let path = if d.explicit_config { d.path.clone() } else { "" }
+                if !wwm_win32.Win32.autostart_set(!d.autostart, path) {
+                    std.sys.Stdio.eprintln("wwm: cannot update autostart")
+                }
+                d.autostart = wwm_win32.Win32.autostart_status()
+                d.sync_tray()
+            }
+            4 => d.reload(true)
+            5 => d.refresh()
+            6 => d.running = false
+            _ => ()
+        }
+        return
+    }
     if e.kind == 13 { d.running = false; return }
     if e.kind == 12 { d.refresh(); return }
     if e.kind == 11 {
@@ -101,6 +162,7 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
         d.dispatch(p)
         return
     }
+    if d.state.paused { return }
     let i = d.state.index(id)
     let known = i < d.state.windows.len()
     if e.kind == 3 {
@@ -116,6 +178,7 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
             let p = d.state.on_window_focused(id)
             d.apply(p)
         } else {
+            d.animator.clear_border()
             d.border = .None
             wwm_win32.Win32.border(.None)
         }
@@ -124,7 +187,7 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
     if e.kind == 5 { d.animator.remove(id); return }
     if e.kind == 7 {
         if d.border is .Some(b) {
-            if b.window_id == id { wwm_win32.Win32.border(d.border) }
+            if b.window_id == id && !d.animator.is_active() { wwm_win32.Win32.border(d.border) }
         }
         if !known || d.animator.is_active() { return }
     }
@@ -139,6 +202,7 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
     }
     if e.kind == 2 && info.is_visible && !info.is_cloaked { return }
     if !known && (e.kind != 1 || !wwm_core.classify_window(info, d.state.config.rules).manage) { return }
+    if e.kind == 6 { d.drag_override = .Some((id, info.rect)) }
     let p = match e.kind {
         1 => d.state.on_window_shown(info)
         2 => d.state.on_window_destroyed(id)
@@ -151,6 +215,7 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
 }
 
 priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } fails { std.sys.IoError } {
+    if wwm_win32.Win32.is_running() { std.sys.Stdio.eprintln("wwm: already running"); return 1 }
     let server = wwm_ipc.Server.open(d.state.config.ipc_port)?
     defer server.close()
     if !wwm_win32.Win32.start() {
@@ -159,10 +224,14 @@ priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.s
     }
     defer wwm_win32.Win32.shutdown()
     d.refresh()
+    d.initialized = true
+    d.autostart = wwm_win32.Win32.autostart_status()
+    d.sync_tray()
+    if !d.ready_event.is_empty() { wwm_win32.Win32.signal_ready(d.ready_event) }
     let check_at = now_ms() + 750
     let render_at = now_ms()
     while d.running {
-        wwm_win32.Win32.pump_messages(if d.animator.is_active() { 8 } else { 20 })
+        wwm_win32.Win32.pump_messages(if d.animator.is_active() { 4 } else { 20 })
         let events = wwm_win32.Win32.poll_events()
         for e in events {
             d.event(e)
@@ -175,7 +244,7 @@ priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.s
             d.dispatch(p)
             if !d.running { break }
         }
-        if d.state.config.focus_follows_mouse {
+        if !d.state.paused && d.state.config.focus_follows_mouse {
             let hover = wwm_win32.Win32.hover()
             if d.hover != hover && d.state.index(hover) < d.state.windows.len() {
                 wwm_win32.Win32.focus(hover, false)
@@ -183,25 +252,61 @@ priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.s
             d.hover = hover
         }
         let now = now_ms()
-        if now >= check_at { d.reload(false); check_at = now + 750 }
-        if now >= render_at && d.animator.is_active() { d.frame(now); render_at = now + 15 }
+        if now >= check_at {
+            d.reload(false)
+            d.autostart = wwm_win32.Win32.autostart_status()
+            d.sync_tray()
+            check_at = now + 750
+        }
+        if now >= render_at && d.animator.is_active() { d.frame(now); render_at = now + 8 }
         server.publish(d.state.drain_events())
     }
     0
 }
 
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } fails { std.sys.IoError } {
+priv fn default_path() -> str needs { std.sys.Env, std.sys.Fs, wwm_win32.Win32 } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("wwm.toml")? { return wwm_win32.Win32.full_path("wwm.toml") }
+    let exe = wwm_win32.Win32.exe_dir()
+    let nearby = if exe.is_empty() { "wwm.toml" } else { "$exe\\wwm.toml" }
+    if std.sys.Fs.exists(nearby)? { return nearby }
+    if std.sys.Env.var("APPDATA") is .Some(dir) {
+        let user = "$dir\\wwm\\wwm.toml"
+        if std.sys.Fs.exists(user)? { return user }
+    }
+    nearby
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } fails { std.sys.IoError } {
     let path = "wwm.toml"
     let probe = false
     let dry = false
     let init = false
     let explicit = false
+    let foreground = false
+    let daemon = false
+    let ready_event = ""
+    let autostart = ""
     let i: u64 = 0
     while i < args.len() {
         match args[i] {
             "--help" => {
-                std.sys.Stdio.write_out("wwm [--config PATH] [--probe | --dry-run | --init-config [PATH]]\nWithout flags starts tiling. Alt+Shift+E quits. Ctrl+C restores hidden windows.\n")?
+                std.sys.Stdio.write_out("wwm [--config PATH] [--foreground | --autostart enable|disable|status | --probe | --dry-run | --init-config [PATH]]\nStarts in the background by default. Use -f or --foreground for console output. Alt+Shift+E quits.\n")?
                 return 0
+            }
+            "--foreground" | "-f" => foreground = true
+            "--daemon" => { wwm_win32.Win32.hide_console(); daemon = true }
+            "--ready-event" => {
+                i += 1
+                if i >= args.len() { return 2 }
+                ready_event = args[i].clone()
+            }
+            "--autostart" => {
+                i += 1
+                if i >= args.len() { return 2 }
+                match args[i] {
+                    "enable" | "disable" | "status" => autostart = args[i].clone()
+                    _ => { std.sys.Stdio.eprintln("wwm: expected enable, disable or status"); return 2 }
+                }
             }
             "--probe" => probe = true
             "--dry-run" => dry = true
@@ -219,6 +324,10 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio
         }
         i += 1
     }
+    if (dry && init) || (!autostart.is_empty() && (dry || init || probe)) {
+        std.sys.Stdio.eprintln("wwm: choose one command, see --help")
+        return 2
+    }
     let _ = wwm_win32.Win32.init_dpi()
     if probe {
         let monitors = wwm_win32.Win32.list_monitors()
@@ -229,13 +338,30 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio
         }
         return 0
     }
-    let exists = std.sys.Fs.exists(path)?
     if init {
-        if exists { std.sys.Stdio.eprintln("wwm: refusing to overwrite $path"); return 2 }
+        if std.sys.Fs.exists(path)? { std.sys.Stdio.eprintln("wwm: refusing to overwrite $path"); return 2 }
         std.sys.write_text(path, wwm_config.default_toml())?
         return 0
     }
-    let source = if exists || explicit {
+    if explicit && autostart != "disable" && autostart != "status" {
+        path = wwm_win32.Win32.full_path(path)
+        if path.is_empty() { std.sys.Stdio.eprintln("wwm: invalid config path"); return 2 }
+    }
+    if !autostart.is_empty() {
+        if autostart != "status" {
+            let enable = autostart == "enable"
+            let config = if enable && explicit { path.clone() } else { "" }
+            if !wwm_win32.Win32.autostart_set(enable, config) {
+                std.sys.Stdio.eprintln("wwm: cannot update autostart")
+                return 1
+            }
+        }
+        if wwm_win32.Win32.autostart_status() { std.sys.Stdio.write_out("autostart: enabled\n")? }
+        else { std.sys.Stdio.write_out("autostart: disabled\n")? }
+        return 0
+    }
+    if !explicit { path = default_path()? }
+    let source = if explicit || std.sys.Fs.exists(path)? {
         std.sys.Fs.read_text(path) catch {
             std.Malformed { .. } => { std.sys.Stdio.eprintln("wwm: expected UTF-8"); return 2 }
             std.sys.IoError { .. } => { std.sys.Stdio.eprintln("wwm: cannot read $path"); return 2 }
@@ -251,8 +377,20 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio
         std.sys.Stdio.write_out(state.json("state"))?
         return 0
     }
+    if !foreground && !daemon {
+        if wwm_win32.Win32.is_running() { std.sys.Stdio.eprintln("wwm: already running"); return 1 }
+        let code = wwm_win32.Win32.spawn_background(path, explicit)
+        if code != 0 {
+            std.sys.Stdio.eprintln("wwm: failed to start background daemon")
+            if code < 1 || code > 255 { return 1 }
+            return code.to_u8()
+        }
+        std.sys.Stdio.write_out("wwm: running in background (system tray active)\n")?
+        return 0
+    }
     let desktop = Desktop { state, animator: wwm_core.Animator.new(), targets: [], border: .None,
-        source, path, hover: 0, running: true }
+        source, path, hover: 0, running: true, initialized: false, autostart: false,
+        explicit_config: explicit, ready_event, last_ws: 0, last_mon: 0, drag_override: .None }
     desktop.run()?
 }
 

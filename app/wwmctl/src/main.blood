@@ -15,7 +15,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Net } fails { s
         i += 1
     }
     if parts.is_empty() || parts[0] == "--help" {
-        std.sys.Stdio.write_out("wwmctl [--port PORT] ping | query [state|windows|monitors|workspaces] | dispatch ACTION | subscribe | reload | reconcile\n")?
+        std.sys.Stdio.write_out("wwmctl [--port PORT] ping | query [state|windows|monitors|workspaces] | dispatch ACTION | subscribe | reload | reconcile\nwwmctl [--port PORT] pause | resume | animation on|off|toggle\n")?
         return 0
     }
     wwm_ipc.client(port, std.text.join(parts, " "))?

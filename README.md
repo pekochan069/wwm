@@ -17,9 +17,23 @@ If Windows reports a missing `vcruntime140.dll`, install the Microsoft Visual C+
 
 `--probe` prints monitor geometry and window counts. `--dry-run` prints a JSON snapshot, including window titles. Both exit before installing hooks or moving windows.
 
-`--init-config` writes the starter file to the current directory and refuses to overwrite an existing file. Use `--config PATH` to choose another config. With no file and no explicit path, wwm uses the built-in defaults.
+Use `--init-config [PATH]` to write the starter file. It defaults to `wwm.toml` in the current directory and refuses to overwrite an existing file. Use `--config PATH` to load a specific file. Otherwise wwm searches the current directory, the executable directory, then `%APPDATA%\wwm\wwm.toml`. If none exists, it uses built-in defaults and watches for `wwm.toml` beside the executable.
 
-Launching `wwm.exe` without flags starts live management. Test on a disposable desktop first. Exit using Alt+Shift+E, Ctrl+C, or `wwmctl dispatch quit`. Normal shutdown releases hidden windows and restores border and corner settings. Visible tiled windows retain their final positions. Forced process termination bypasses cleanup.
+## Background and startup
+
+Test live management on a disposable desktop first. Running `wwm.exe` validates the config, starts one background instance per Windows session and waits up to five seconds for startup. Use `--foreground` or `-f` to keep console diagnostics and Ctrl+C available.
+
+Right-click the tray icon to pause tiling, toggle animations or Start with Windows, reload config, reconcile windows or quit. Hover for the workspace and layout. Double-click to pause or resume. While paused, the icon turns amber and only resume, toggle-pause and quit bindings are intercepted. Resuming rescans windows.
+
+```powershell
+.\wwm.exe --autostart status
+.\wwm.exe --autostart enable
+.\wwm.exe --autostart disable
+```
+
+Start with Windows manages the current user's `wwm` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. To pin a config at sign-in, use `wwm.exe --autostart enable --config PATH`. The tray toggle also remembers an explicit config path. Otherwise the normal search runs at sign-in.
+
+Quit from the tray, press Alt+Shift+E or use `wwmctl dispatch quit`. Normal shutdown releases hidden windows and restores border and corner settings. Visible tiled windows retain their final positions. Forced process termination bypasses cleanup.
 
 ## Default shortcuts
 
@@ -34,6 +48,8 @@ Launching `wwm.exe` without flags starts live management. Test on a disposable d
 | Alt + Shift + Space | Toggle floating |
 | Alt + F | Toggle fullscreen |
 | Alt + R then H/J/K/L | Resize a tree split. Escape or Enter exits resize mode |
+| Alt + Shift + A | Toggle animations |
+| Alt + Shift + P | Pause or resume tiling |
 | Alt + Shift + B | Balance tree splits |
 | Alt + Shift + Q | Close focused window |
 | Alt + Shift + R | Reload configuration |
@@ -41,6 +57,24 @@ Launching `wwm.exe` without flags starts live management. Test on a disposable d
 Monitor indices start at zero from the left. Gaps and padding use 96-DPI logical pixels. Configured workspace slots remain addressable when empty. Leaving an empty workspace resets layout overrides unless `keep_alive` is true.
 
 The parser supports the tables and one-line scalar assignments in the example file. Each explicitly defined array of tables replaces its built-in list. Invalid edits leave the previous configuration active. Restart for port changes.
+
+## Animations
+
+The defaults in `wwm.example.toml` animate moves and drag returns, newly opened windows, same-monitor workspace switches and the focus border. Initial placement skips the opening effect. Set `enabled = false` to disable all effects or turn off individual effects below.
+
+```toml
+[animation]
+enabled = true
+duration_ms = 140
+border_duration_ms = 100
+curve = "ease_out_cubic"
+window_move = true
+window_open = true
+workspace_switch = true
+border_glide = true
+```
+
+Other curves are `linear`, `ease_out_quint` and `ease_out_expo`. Use `wwmctl pause`, `wwmctl resume` or `wwmctl animation on|off|toggle` for runtime changes.
 
 ## IPC
 

@@ -10,7 +10,6 @@
 #include <shellapi.h>
 #include <limits.h>
 
-
 #define PATH_CAP 32768
 static HANDLE instance_mutex;
 static const wchar_t lock_name[] = L"Local\\wwm.daemon.lock";
@@ -100,15 +99,17 @@ int wwm_win32_spawn_background(const char *config, size_t len,
   HANDLE ready = CreateEventW(NULL, TRUE, FALSE, name);
   if (!ready)
     return 1;
+  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    CloseHandle(ready);
+    return 1;
+  }
   STARTUPINFOW si = {sizeof(si)};
   si.dwFlags = STARTF_USESHOWWINDOW;
   si.wShowWindow = SW_HIDE;
   PROCESS_INFORMATION pi;
   DWORD code = 1;
-  if (GetLastError() != ERROR_ALREADY_EXISTS &&
-      CreateProcessW(exe, cmd, NULL, NULL, FALSE,
-                     CREATE_NO_WINDOW | DETACHED_PROCESS, NULL, NULL, &si,
-                     &pi)) {
+  if (CreateProcessW(exe, cmd, NULL, NULL, FALSE,
+                     CREATE_NO_WINDOW | DETACHED_PROCESS, NULL, NULL, &si, &pi)) {
     HANDLE waits[] = {ready, pi.hProcess};
     DWORD result = WaitForMultipleObjects(2, waits, FALSE, 5000);
     if (result == WAIT_OBJECT_0)
