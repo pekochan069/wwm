@@ -88,6 +88,7 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
     if args.is_empty() { return .None }
     if args.len() == 1 {
         return match text {
+            "flip" => .Some(.Flip(.Parent))
             "cycle-layout" => .Some(.CycleLayout)
             "toggle-split" => .Some(.ToggleSplitAxis)
             "toggle-floating" => .Some(.ToggleFloating)
@@ -113,6 +114,10 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
             "off" => .Some(.SetAnimation(false))
             "toggle" => .Some(.ToggleAnimation)
             _ => .None
+        }
+        "flip" => {
+            let .Some(target) = wwm_core.FlipTarget.parse(rest) else { return .None }
+            return .Some(.Flip(target))
         }
         "split" => return match rest {
             "horizontal" | "h" => .Some(.SetSplitAxis(.Horizontal))
