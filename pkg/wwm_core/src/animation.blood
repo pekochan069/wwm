@@ -15,8 +15,9 @@ pub struct WindowAnim {
     pub curve: AnimationCurve
 }
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct BorderAnim {
+    pub clip: Rect
     pub window_id: u64
     pub start_rect: Rect
     pub target_rect: Rect
@@ -237,6 +238,10 @@ pub fn Animator.plan_transition(mut a: Animator, config: AnimationConfig, old_ta
         return
     }
     if old_border is .Some(ob) {
+        if ob.clip.is_valid() && nb.clip.is_valid() && ob.clip != nb.clip {
+            a.clear_border()
+            return
+        }
         if ob.window_id != nb.window_id {
             let from = a.current_window_rect(ob.window_id, ob.rect, now_ms)
             a.animate_border(nb, from, now_ms, config.border_duration_ms, config.curve)
@@ -248,6 +253,7 @@ pub fn Animator.plan_transition(mut a: Animator, config: AnimationConfig, old_ta
         else if bt.target_rect != nb.rect {
             a.animate_border(nb, bt.start_rect, now_ms, config.border_duration_ms, config.curve)
         } else {
+            bt.clip = nb.clip
             bt.color = nb.color
             bt.width = nb.width
             a.border_track = .Some(bt)
@@ -270,7 +276,7 @@ pub fn Animator.animate_border(mut a: Animator, target: BorderTarget, from_rect:
         return
     }
     a.border_track = .Some(BorderAnim {
-        window_id: target.window_id, start_rect, target_rect: target.rect, color: target.color,
+        clip: target.clip, window_id: target.window_id, start_rect, target_rect: target.rect, color: target.color,
         width: target.width, start_ms: now_ms, duration_ms, curve
     })
 }
@@ -305,7 +311,7 @@ pub fn Animator.tick_frame(mut a: Animator, now_ms: u64, steady_border: Option<B
         }
         let rect = bt.start_rect.lerp_permille(dest, progress(bt.start_ms, bt.duration_ms, bt.curve, now_ms))
         border = .Some(BorderTarget {
-            window_id: bt.window_id, rect, color: bt.color, width: bt.width, visible: true
+            window_id: bt.window_id, clip: bt.clip, rect, color: bt.color, width: bt.width, visible: true
         })
         if now_ms >= bt.start_ms && now_ms - bt.start_ms >= bt.duration_ms.to_u64() {
             a.clear_border()

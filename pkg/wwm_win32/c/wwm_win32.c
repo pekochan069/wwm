@@ -553,10 +553,47 @@ static void conceal(Record *r, unsigned method) {
 }
 static HWND overlay, message_window;
 static HWND dragging;
+typedef struct {
+  int outer_left, outer_top, outer_right, outer_bottom;
+  int inner_left, inner_top, inner_right, inner_bottom;
+} BorderGeometry;
+
+int wwm_win32_border_geometry(int x, int y, int rw, int rh, int width,
+                              int clip_x, int clip_y, int clip_w, int clip_h,
+                              unsigned clip_mode, BorderGeometry *out) {
+  if (rw <= 0 || rh <= 0 || width <= 0)
+    return 0;
+
+  int64_t right = (int64_t)x + rw, bottom = (int64_t)y + rh;
+  int64_t l = (int64_t)x - width, t = (int64_t)y - width;
+  int64_t r = right + width, b = bottom + width;
+  if (clip_mode) {
+    int64_t cr = (int64_t)clip_x + clip_w, cb = (int64_t)clip_y + clip_h;
+    // A floating frame can already span an edge. Keep that edge intact.
+    if (clip_mode == 1 || x >= clip_x)
+      l = max(l, clip_x);
+    if (clip_mode == 1 || y >= clip_y)
+      t = max(t, clip_y);
+    if (clip_mode == 1 || right <= cr)
+      r = min(r, cr);
+    if (clip_mode == 1 || bottom <= cb)
+      b = min(b, cb);
+  }
+  if (l >= r || t >= b || l < INT_MIN || t < INT_MIN || r > INT_MAX ||
+      b > INT_MAX || r - l > INT_MAX || b - t > INT_MAX)
+    return 0;
+
+  // Insetting the clipped outer edge restores the frame edge wherever
+  // expansion fit, and moves the stroke inward wherever it did not.
+  *out = (BorderGeometry){(int)l, (int)t, (int)r, (int)b,
+                          (int)min(l + width, r), (int)min(t + width, b),
+                          (int)max(r - width, l), (int)max(b - width, t)};
+  return 1;
+}
+
 static DWORD border_rgb;
 static Id border_id;
-static RECT border_rect;
-static int border_width;
+static RECT border_outer, border_inner;
 static BOOL border_visible;
 static LRESULT CALLBACK overlay_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
   if (msg == WM_NCHITTEST)
@@ -572,8 +609,15 @@ static LRESULT CALLBACK overlay_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
   }
   return DefWindowProcW(h, msg, w, l);
 }
+static void hide_border(void) {
+  if (border_visible)
+    ShowWindow(overlay, SW_HIDE);
+  border_visible = FALSE;
+}
+
 void wwm_win32_border_rect(Id id, int x, int y, int rw, int rh, int width,
-                           unsigned rgb, unsigned use_rect) {
+                           unsigned rgb, unsigned use_rect, int clip_x,
+                           int clip_y, int clip_w, int clip_h, unsigned has_clip) {
   BOOL supplied = use_rect && rw > 0 && rh > 0;
   if (!overlay)
     return;
@@ -581,36 +625,60 @@ void wwm_win32_border_rect(Id id, int x, int y, int rw, int rh, int width,
   RECT r;
   if (!id || width <= 0 || !IsWindowVisible(h) || IsIconic(h) ||
       (!supplied && !GetWindowRect(h, &r))) {
-    if (border_visible)
-      ShowWindow(overlay, SW_HIDE);
-    border_visible = FALSE;
+    hide_border();
     return;
   }
   r = supplied ? (RECT){x, y, x + rw, y + rh} : frame(h, r);
+  unsigned mode = 0;
+  if (h != dragging && has_clip && clip_w > 0 && clip_h > 0) {
+    mode = 1;
+  } else {
+    HMONITOR mon = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi = {sizeof(mi)};
+    if (mon && GetMonitorInfoW(mon, &mi)) {
+      clip_x = mi.rcMonitor.left;
+      clip_y = mi.rcMonitor.top;
+      clip_w = mi.rcMonitor.right - clip_x;
+      clip_h = mi.rcMonitor.bottom - clip_y;
+      mode = 2;
+    }
+  }
+
+  BorderGeometry g;
+  if (!wwm_win32_border_geometry(r.left, r.top, r.right - r.left, r.bottom - r.top,
+                                 width, clip_x, clip_y, clip_w, clip_h, mode, &g)) {
+    hide_border();
+    return;
+  }
+  RECT bounds = {g.outer_left, g.outer_top, g.outer_right, g.outer_bottom};
+  RECT hole = {g.inner_left - g.outer_left, g.inner_top - g.outer_top,
+               g.inner_right - g.outer_left, g.inner_bottom - g.outer_top};
+  int w = bounds.right - bounds.left, ht = bounds.bottom - bounds.top;
   HWND prev = GetWindow(h, GW_HWNDPREV);
   BOOL topmost = (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
   BOOL was_topmost =
       (GetWindowLongPtrW(overlay, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
-  BOOL changed = !border_visible || id != border_id || width != border_width ||
-                 rgb != border_rgb || !EqualRect(&r, &border_rect);
+  BOOL reshape = !border_visible || w != border_outer.right - border_outer.left ||
+                 ht != border_outer.bottom - border_outer.top ||
+                 !EqualRect(&hole, &border_inner);
+  BOOL changed = reshape || id != border_id || rgb != border_rgb ||
+                 !EqualRect(&bounds, &border_outer);
   if (!changed && prev == overlay && topmost == was_topmost)
     return;
 
-  int w = r.right - r.left + 2 * width, ht = r.bottom - r.top + 2 * width;
-  if (!border_visible || width != border_width ||
-      r.right - r.left != border_rect.right - border_rect.left ||
-      r.bottom - r.top != border_rect.bottom - border_rect.top) {
-    HRGN outer = CreateRectRgn(0, 0, w, ht),
-         inner = CreateRectRgn(width, width, w - width, ht - width);
-    BOOL ok = outer && inner && CombineRgn(outer, outer, inner, RGN_DIFF) != ERROR &&
-              SetWindowRgn(overlay, outer, FALSE);
-    if (inner)
-      DeleteObject(inner);
-    if (!ok) {
+  if (reshape) {
+    HRGN outer = CreateRectRgn(0, 0, w, ht);
+    BOOL ok = outer != NULL;
+    if (ok && !IsRectEmpty(&hole)) {
+      HRGN inner = CreateRectRgnIndirect(&hole);
+      ok = inner && CombineRgn(outer, outer, inner, RGN_DIFF) != ERROR;
+      if (inner)
+        DeleteObject(inner);
+    }
+    if (!ok || !SetWindowRgn(overlay, outer, FALSE)) {
       if (outer)
         DeleteObject(outer);
-      ShowWindow(overlay, SW_HIDE);
-      border_visible = FALSE;
+      hide_border();
       return;
     }
   }
@@ -625,15 +693,14 @@ void wwm_win32_border_rect(Id id, int x, int y, int rw, int rh, int width,
     flags |= SWP_NOZORDER;
   if (after == overlay)
     after = HWND_TOP;
-  if (!SetWindowPos(overlay, after, r.left - width, r.top - width, w, ht, flags)) {
-    ShowWindow(overlay, SW_HIDE);
-    border_visible = FALSE;
+  if (!SetWindowPos(overlay, after, bounds.left, bounds.top, w, ht, flags)) {
+    hide_border();
     return;
   }
   border_visible = TRUE;
   border_id = id;
-  border_rect = r;
-  border_width = width;
+  border_outer = bounds;
+  border_inner = hole;
   border_rgb = rgb;
   if (changed) {
     InvalidateRect(overlay, NULL, FALSE);
@@ -641,7 +708,7 @@ void wwm_win32_border_rect(Id id, int x, int y, int rw, int rh, int width,
   }
 }
 void wwm_win32_border(Id id, int width, unsigned rgb) {
-  wwm_win32_border_rect(id, 0, 0, 0, 0, width, rgb, 0);
+  wwm_win32_border_rect(id, 0, 0, 0, 0, width, rgb, 0, 0, 0, 0, 0, 0);
 }
 
 static BOOL place(const Placement *p, HDWP *batch, unsigned method, BOOL dwm) {

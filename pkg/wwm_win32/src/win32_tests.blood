@@ -1,0 +1,66 @@
+namespace wwm_win32
+
+priv fn geometry(x: i32, y: i32, w: i32, h: i32, cx: i32, cy: i32, mode: u32) -> Option<BorderGeometry> needs { Win32Ffi } {
+    let buf: Vec<BorderGeometry> = [BorderGeometry { outer_left: 0, outer_top: 0, outer_right: 0, outer_bottom: 0,
+        inner_left: 0, inner_top: 0, inner_right: 0, inner_bottom: 0 }]
+    let ok = Win32Ffi.border_geometry(x, y, w, h, 2, cx, cy, 1920, 1080, mode, mut buf.items.slice_mut(0, 1))
+    if ok == 0 {
+        return .None
+    }
+    .Some(buf[0])
+}
+
+test "border geometry contains flush tiles and floating frames on either side" {
+    provide { Win32Ffi } {
+        let modes: Vec<u32> = [1, 2]
+        for mode in modes {
+            let .Some(left) = geometry(-1920, 0, 1920, 1080, -1920, 0, mode) else { assert false; return }
+            assert left.outer_right == 0 && left.inner_right == -2
+            let .Some(right) = geometry(0, 0, 1920, 1080, 0, 0, mode) else { assert false; return }
+            assert right.outer_left == 0 && right.inner_left == 2
+        }
+    }
+}
+
+test "border geometry preserves thickness at small gaps and leaves ample gaps alone" {
+    provide { Win32Ffi } {
+        let .Some(small) = geometry(1, 1, 1918, 1078, 0, 0, 1) else { assert false; return }
+        assert small.outer_left == 0 && small.inner_left == 2
+        assert small.outer_right == 1920 && small.inner_right == 1918
+        let .Some(wide) = geometry(8, 8, 1904, 1064, 0, 0, 1) else { assert false; return }
+        assert wide.outer_left == 6 && wide.outer_top == 6 && wide.outer_right == 1914 && wide.outer_bottom == 1074
+        assert wide.inner_left == 8 && wide.inner_top == 8 && wide.inner_right == 1912 && wide.inner_bottom == 1072
+        assert geometry(8, 8, 1904, 1064, 0, 0, 0) == .Some(wide)
+    }
+}
+
+test "border geometry contains vertically stacked frames" {
+    provide { Win32Ffi } {
+        let .Some(above) = geometry(10, -300, 400, 300, 0, -1080, 1) else { assert false; return }
+        assert above.outer_bottom == 0 && above.inner_bottom == -2
+        let .Some(below) = geometry(10, 0, 400, 300, 0, 0, 2) else { assert false; return }
+        assert below.outer_top == 0 && below.inner_top == 2
+    }
+}
+
+test "border geometry contains tiled overshoot but allows floating spans" {
+    provide { Win32Ffi } {
+        let .Some(tile) = geometry(-1920, 10, 1921, 300, -1920, 0, 1) else { assert false; return }
+        assert tile.outer_right == 0 && tile.inner_right == -2
+        let .Some(span) = geometry(-1920, 10, 2020, 300, -1920, 0, 2) else { assert false; return }
+        assert span.outer_right == 102 && span.inner_right == 100
+        assert span.outer_left == -1920 && span.inner_left == -1918
+        let .Some(free) = geometry(-1920, 10, 2020, 300, -1920, 0, 0) else { assert false; return }
+        assert free.outer_left == -1922 && free.inner_left == -1920
+    }
+}
+
+test "border geometry collapses tiny holes and rejects empty regions" {
+    provide { Win32Ffi } {
+        let .Some(tiny) = geometry(0, 0, 1, 1, 0, 0, 1) else { assert false; return }
+        assert tiny.inner_left >= tiny.inner_right && tiny.inner_top >= tiny.inner_bottom
+        assert geometry(-100, 0, 40, 40, 0, 0, 1).is_none()
+        assert geometry(0, 0, 0, 40, 0, 0, 0).is_none()
+        assert geometry(0, 0, 40, -1, 0, 0, 2).is_none()
+    }
+}
