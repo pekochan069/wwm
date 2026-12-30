@@ -328,6 +328,15 @@ priv fn two_panes() -> WmState {
     s
 }
 
+test "border clip follows tiled and floating focus" {
+    let s = two_panes()
+    s.monitors[0].work_area.h = 860
+    let .Some(tile) = s.plan().border else { assert false; return }
+    assert tile.clip == s.monitors[0].bounds
+    let .Some(floating) = s.dispatch_action(.ToggleFloating).border else { assert false; return }
+    assert floating.clip == Rect.empty()
+}
+
 test "dispatch flip moves a tiled group and its focus border only in tree layout" {
     let s = two_panes()
     let _ = s.on_window_focused(1)
@@ -604,13 +613,35 @@ test "transition plans move open reveal and prune windows" {
     assert !a.is_active()
 }
 
+test "border glide stays on one monitor and snaps across monitors" {
+    let a = Animator.new()
+    let cfg = AnimationConfig.default_config()
+    cfg.border_glide = true
+    cfg.curve = .Linear
+    let bounds = Rect.new(0, 0, 1600, 900)
+    let first = BorderTarget { window_id: 1, rect: Rect.new(0, 0, 400, 300), clip: bounds, color: 1, width: 2, visible: true }
+    let next = first
+    next.window_id = 2
+    next.rect.x = 600
+    a.plan_transition(cfg, [], [], .Some(first), .Some(next), 0, [], false, 0)
+    let mid = next
+    mid.rect.x = 300
+    assert a.tick_frame(50, .Some(next)).border == .Some(mid)
+    let other = first
+    other.clip.x = -1600
+    other.rect.x = -400
+    a.plan_transition(cfg, [], [], .Some(next), .Some(other), 0, [], false, 50)
+    assert a.border_track.is_none()
+    assert a.tick_frame(50, .Some(other)).border == .Some(other)
+}
+
 test "glide retargets continuously then follows motion and clears on disable" {
     let a = Animator.new()
     let cfg = AnimationConfig.default_config()
     cfg.curve = .Linear
     cfg.border_glide = true
-    let left = BorderTarget { window_id: 1, rect: Rect.new(0, 0, 400, 300), color: 1, width: 2, visible: true }
-    let right = BorderTarget { window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 3, visible: true }
+    let left = BorderTarget { clip: Rect.empty(), window_id: 1, rect: Rect.new(0, 0, 400, 300), color: 1, width: 2, visible: true }
+    let right = BorderTarget { clip: Rect.empty(), window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 3, visible: true }
     a.plan_transition(cfg, [], [], .Some(left), .Some(right), 0, [], false, 0)
     assert a.is_active()
     let mid = right
@@ -643,7 +674,7 @@ test "glide follows resize of the same focused window" {
     let cfg = AnimationConfig.default_config()
     cfg.curve = .Linear
     cfg.border_glide = true
-    let target = BorderTarget { window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 3, visible: true }
+    let target = BorderTarget { clip: Rect.empty(), window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 3, visible: true }
     a.animate_border(target, Rect.new(0, 0, 400, 300), 0, 100, .Linear)
     let mid = a.tick_frame(50, .None).border
     let resized = target
@@ -658,7 +689,7 @@ test "border glide hands off to a moving window without reversing" {
     let a = Animator.new()
     let origin = Rect.new(0, 0, 400, 300)
     let goal = Rect.new(400, 0, 400, 300)
-    let target = BorderTarget { window_id: 2, rect: goal, color: 1, width: 2, visible: true }
+    let target = BorderTarget { clip: Rect.empty(), window_id: 2, rect: goal, color: 1, width: 2, visible: true }
     a.animate_curve(2, Rect.new(200, 0, 400, 300), goal, 0, 200, .Linear)
     a.animate_border(target, origin, 0, 100, .Linear)
     let at_start = a.tick_frame(0, .Some(target))
@@ -750,7 +781,7 @@ test "reload cancels disabled workspace slide" {
 test "retarget glide toward moving window starts at rendered x" {
     let a = Animator.new()
     let goal = Rect.new(400, 0, 400, 300)
-    let target = BorderTarget { window_id: 2, rect: goal, color: 1, width: 2, visible: true }
+    let target = BorderTarget { clip: Rect.empty(), window_id: 2, rect: goal, color: 1, width: 2, visible: true }
     a.animate_curve(2, Rect.new(200, 0, 400, 300), goal, 0, 200, .Linear)
     a.animate_border(target, Rect.new(0, 0, 400, 300), 0, 100, .Linear)
     let mid = target
@@ -766,7 +797,7 @@ test "focus leaves moving window at live position" {
     let s = two_panes()
     let p = s.plan().placements[0]
     p.visible_rect = Rect.new(400, 0, 400, 300)
-    let old = BorderTarget { window_id: p.window_id, rect: p.visible_rect, color: 1, width: 2, visible: true }
+    let old = BorderTarget { clip: Rect.empty(), window_id: p.window_id, rect: p.visible_rect, color: 1, width: 2, visible: true }
     let next = old
     next.window_id += 1
     next.rect.x = 800
@@ -782,7 +813,7 @@ test "focus leaves moving window at live position" {
 
 test "reload restyles active glide without restarting it" {
     let a = Animator.new()
-    let old = BorderTarget { window_id: 2, rect: Rect.new(400, 0, 400, 300), color: 1, width: 2, visible: true }
+    let old = BorderTarget { clip: Rect.empty(), window_id: 2, rect: Rect.new(400, 0, 400, 300), color: 1, width: 2, visible: true }
     let next = old
     next.color = 3
     next.width = 4
@@ -981,8 +1012,8 @@ test "default config snaps focus border without gliding on focus change" {
     let a = Animator.new()
     let cfg = AnimationConfig.default_config()
     assert !cfg.border_glide
-    let left = BorderTarget { window_id: 1, rect: Rect.new(0, 0, 400, 300), color: 1, width: 2, visible: true }
-    let right = BorderTarget { window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 2, visible: true }
+    let left = BorderTarget { clip: Rect.empty(), window_id: 1, rect: Rect.new(0, 0, 400, 300), color: 1, width: 2, visible: true }
+    let right = BorderTarget { clip: Rect.empty(), window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 2, visible: true }
     a.plan_transition(cfg, [], [], .Some(left), .Some(right), 0, [], false, 0)
     assert !a.is_active()
     assert a.tick_frame(50, .Some(right)).border == .Some(right)

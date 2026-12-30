@@ -48,8 +48,24 @@ pub struct Placement {
     pub raise: u32
 }
 
+@repr(C)
+@derive(Copy, Eq)
+priv struct BorderGeometry {
+    outer_left: i32
+    outer_top: i32
+    outer_right: i32
+    outer_bottom: i32
+    inner_left: i32
+    inner_top: i32
+    inner_right: i32
+    inner_bottom: i32
+}
+
 priv extern service Win32Ffi {
-    fn border_rect(id: u64, x: i32, y: i32, w: i32, h: i32, width: i32, rgb: u32, use_rect: u32) = "wwm_win32_border_rect"
+    fn border_geometry(x: i32, y: i32, w: i32, h: i32, width: i32, cx: i32, cy: i32, cw: i32, ch: i32,
+        mode: u32, @ptr mut out: [BorderGeometry]) -> i32 = "wwm_win32_border_geometry"
+    fn border_rect(id: u64, x: i32, y: i32, w: i32, h: i32, width: i32, rgb: u32, use_rect: u32,
+        clip_x: i32, clip_y: i32, clip_w: i32, clip_h: i32, has_clip: u32) = "wwm_win32_border_rect"
     fn hide_console() = "wwm_win32_hide_console"
     fn is_running() -> i32 = "wwm_win32_is_running"
     fn spawn_background(path: [u8], explicit_config: u32) -> i32 = "wwm_win32_spawn_background"
@@ -156,12 +172,18 @@ pub service Win32 default Win32.Live {
     fn hover() -> u64
 }
 
+priv fn draw_border(target: Option<wwm_core.BorderTarget>, use_rect: bool) needs { Win32Ffi } {
+    if target is .Some(b) {
+        let r = b.rect
+        let c = b.clip
+        Win32Ffi.border_rect(b.window_id, r.x, r.y, r.w, r.h, b.width, b.color, flag(use_rect),
+            c.x, c.y, c.w, c.h, flag(c.is_valid()))
+    } else { Win32Ffi.border(0, 0, 0) }
+}
+
 pub layer Win32.Live: Win32 needs { Win32Ffi } {
     fn border_at(target: Option<wwm_core.BorderTarget>) {
-        if target is .Some(b) {
-            let r = b.rect
-            Win32Ffi.border_rect(b.window_id, r.x, r.y, r.w, r.h, b.width, b.color, 1)
-        } else { Win32Ffi.border(0, 0, 0) }
+        draw_border(target, true)
     }
 
     fn hide_console() { Win32Ffi.hide_console() }
@@ -237,8 +259,7 @@ pub layer Win32.Live: Win32 needs { Win32Ffi } {
     }
 
     fn border(target: Option<wwm_core.BorderTarget>) {
-        if target is .Some(b) { Win32Ffi.border(b.window_id, b.width, b.color) }
-        else { Win32Ffi.border(0, 0, 0) }
+        draw_border(target, false)
     }
 
     fn focus(id: u64, warp: bool) {
