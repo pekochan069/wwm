@@ -646,7 +646,7 @@ test "border glide stays on one monitor and snaps across monitors" {
     cfg.border_glide = true
     cfg.curve = .Linear
     let bounds = Rect.new(0, 0, 1600, 900)
-    let first = BorderTarget { window_id: 1, rect: Rect.new(0, 0, 400, 300), clip: bounds, color: 1, width: 2, visible: true }
+    let first = BorderTarget { monitor_id: 0, window_id: 1, rect: Rect.new(0, 0, 400, 300), clip: bounds, color: 1, width: 2, visible: true }
     let next = first
     next.window_id = 2
     next.rect.x = 600
@@ -655,6 +655,7 @@ test "border glide stays on one monitor and snaps across monitors" {
     mid.rect.x = 300
     assert a.tick_frame(50, .Some(next)).border == .Some(mid)
     let other = first
+    other.monitor_id = 1
     other.clip.x = -1600
     other.rect.x = -400
     a.plan_transition(cfg, [], [], .Some(next), .Some(other), 0, [], false, 50)
@@ -667,8 +668,8 @@ test "glide retargets continuously then follows motion and clears on disable" {
     let cfg = AnimationConfig.default_config()
     cfg.curve = .Linear
     cfg.border_glide = true
-    let left = BorderTarget { clip: Rect.empty(), window_id: 1, rect: Rect.new(0, 0, 400, 300), color: 1, width: 2, visible: true }
-    let right = BorderTarget { clip: Rect.empty(), window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 3, visible: true }
+    let left = BorderTarget { monitor_id: 0, clip: Rect.empty(), window_id: 1, rect: Rect.new(0, 0, 400, 300), color: 1, width: 2, visible: true }
+    let right = BorderTarget { monitor_id: 0, clip: Rect.empty(), window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 3, visible: true }
     a.plan_transition(cfg, [], [], .Some(left), .Some(right), 0, [], false, 0)
     assert a.is_active()
     let mid = right
@@ -701,7 +702,7 @@ test "glide follows resize of the same focused window" {
     let cfg = AnimationConfig.default_config()
     cfg.curve = .Linear
     cfg.border_glide = true
-    let target = BorderTarget { clip: Rect.empty(), window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 3, visible: true }
+    let target = BorderTarget { monitor_id: 0, clip: Rect.empty(), window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 3, visible: true }
     a.animate_border(target, Rect.new(0, 0, 400, 300), 0, 100, .Linear)
     let mid = a.tick_frame(50, .None).border
     let resized = target
@@ -716,7 +717,7 @@ test "border glide hands off to a moving window without reversing" {
     let a = Animator.new()
     let origin = Rect.new(0, 0, 400, 300)
     let goal = Rect.new(400, 0, 400, 300)
-    let target = BorderTarget { clip: Rect.empty(), window_id: 2, rect: goal, color: 1, width: 2, visible: true }
+    let target = BorderTarget { monitor_id: 0, clip: Rect.empty(), window_id: 2, rect: goal, color: 1, width: 2, visible: true }
     a.animate_curve(2, Rect.new(200, 0, 400, 300), goal, 0, 200, .Linear)
     a.animate_border(target, origin, 0, 100, .Linear)
     let at_start = a.tick_frame(0, .Some(target))
@@ -808,7 +809,7 @@ test "reload cancels disabled workspace slide" {
 test "retarget glide toward moving window starts at rendered x" {
     let a = Animator.new()
     let goal = Rect.new(400, 0, 400, 300)
-    let target = BorderTarget { clip: Rect.empty(), window_id: 2, rect: goal, color: 1, width: 2, visible: true }
+    let target = BorderTarget { monitor_id: 0, clip: Rect.empty(), window_id: 2, rect: goal, color: 1, width: 2, visible: true }
     a.animate_curve(2, Rect.new(200, 0, 400, 300), goal, 0, 200, .Linear)
     a.animate_border(target, Rect.new(0, 0, 400, 300), 0, 100, .Linear)
     let mid = target
@@ -824,7 +825,7 @@ test "focus leaves moving window at live position" {
     let s = two_panes()
     let p = s.plan().placements[0]
     p.visible_rect = Rect.new(400, 0, 400, 300)
-    let old = BorderTarget { clip: Rect.empty(), window_id: p.window_id, rect: p.visible_rect, color: 1, width: 2, visible: true }
+    let old = BorderTarget { monitor_id: 0, clip: Rect.empty(), window_id: p.window_id, rect: p.visible_rect, color: 1, width: 2, visible: true }
     let next = old
     next.window_id += 1
     next.rect.x = 800
@@ -840,7 +841,7 @@ test "focus leaves moving window at live position" {
 
 test "reload restyles active glide without restarting it" {
     let a = Animator.new()
-    let old = BorderTarget { clip: Rect.empty(), window_id: 2, rect: Rect.new(400, 0, 400, 300), color: 1, width: 2, visible: true }
+    let old = BorderTarget { monitor_id: 0, clip: Rect.empty(), window_id: 2, rect: Rect.new(400, 0, 400, 300), color: 1, width: 2, visible: true }
     let next = old
     next.color = 3
     next.width = 4
@@ -1039,8 +1040,8 @@ test "default config snaps focus border without gliding on focus change" {
     let a = Animator.new()
     let cfg = AnimationConfig.default_config()
     assert !cfg.border_glide
-    let left = BorderTarget { clip: Rect.empty(), window_id: 1, rect: Rect.new(0, 0, 400, 300), color: 1, width: 2, visible: true }
-    let right = BorderTarget { clip: Rect.empty(), window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 2, visible: true }
+    let left = BorderTarget { monitor_id: 0, clip: Rect.empty(), window_id: 1, rect: Rect.new(0, 0, 400, 300), color: 1, width: 2, visible: true }
+    let right = BorderTarget { monitor_id: 0, clip: Rect.empty(), window_id: 2, rect: Rect.new(600, 0, 400, 300), color: 2, width: 2, visible: true }
     a.plan_transition(cfg, [], [], .Some(left), .Some(right), 0, [], false, 0)
     assert !a.is_active()
     assert a.tick_frame(50, .Some(right)).border == .Some(right)
@@ -1443,4 +1444,92 @@ test "corner changes publish once and respect window overrides" {
     assert s.json("state").contains("\"corner_preference\":\"round_small\"")
     let _ = s.dispatch_action(.ToggleCorner)
     assert s.config.corner_preference == .Square
+}
+
+test "floating border glides locally but snaps between monitors" {
+    let s = two_panes()
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    let local = s.dispatch_action(.ToggleFloating).border
+    let tile = s.on_window_focused(1).border
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
+    let remote = s.on_window_shown(WindowInfo.default_normal(3, "C", "app", 2)).border
+    let floating = s.dispatch_action(.ToggleFloating).border
+    let cfg = AnimationConfig.default_config()
+    cfg.border_glide = true
+    let a = Animator.new()
+    for (src, dst) in [(local, tile), (tile, local)] {
+        a.plan_transition(cfg, [], [], src, dst, 0, [], false, 0)
+        assert a.border_track.is_some()
+        let .Some(mid) = a.tick_frame(10, dst).border else { assert false; return }
+        assert mid.monitor_id == 1
+        a.clear()
+    }
+    for (src, dst) in [(local, remote), (tile, floating), (local, floating)] {
+        a.plan_transition(cfg, [], [], src, dst, 0, [], false, 0)
+        assert a.border_track.is_none()
+        assert a.tick_frame(0, dst).border == dst
+    }
+}
+
+test "keyboard focus preserves stationary hover unless a warp succeeds" {
+    let s = two_panes()
+    s.config.focus_follows_mouse = true
+    s.config.cursor_follows_focus = false
+    let p = FocusPointer { hover: 1, pending_warp: .None }
+    let a = Animator.new()
+    assert !p.request(2, s.config.cursor_follows_focus, a)
+    p.record_warp(2, false)
+    assert p.hover == 1
+    assert !p.poll(1, s)
+    assert p.request(2, true, a)
+    p.record_warp(2, false)
+    assert p.hover == 1
+    p.record_warp(2, true)
+    assert !p.poll(2, s)
+    assert p.poll(1, s)
+}
+
+test "workspace move defers pointer until the destination frame exactly once" {
+    let s = two_panes()
+    s.config.cursor_follows_focus = true
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    let old = s.plan()
+    let next = s.dispatch_action(.MoveWorkspaceToMonitor(.Dir(.Right)))
+    let .Some(id) = next.focus_window else { assert false; return }
+    let a = Animator.new()
+    let cfg = s.config.animation
+    a.plan_transition(cfg, old.placements, next.placements, old.border, next.border, 0, [], true, 0)
+    let start = a.tick_frame(0, next.border)
+    let .Some(src) = start.border else { assert false; return }
+    assert src.rect.x < 1600 && src.window_id == id
+    let p = FocusPointer { hover: 1, pending_warp: .None }
+    assert !p.request(id, true, a)
+    assert p.pending_warp == .Some(id) && p.hover == 1
+    assert p.after_frame(s, a).is_none()
+    let end = a.tick_frame(cfg.duration_ms.to_u64(), next.border)
+    let .Some(dst) = end.border else { assert false; return }
+    assert dst.rect.x >= 1600 && dst.window_id == id
+    assert p.after_frame(s, a) == .Some(id)
+    assert p.hover == 1
+    p.record_warp(id, true)
+    assert p.hover == id && p.after_frame(s, a).is_none()
+}
+
+test "pending pointer warp cancels on foreground change pause removal or disable" {
+    let a = Animator.new()
+    a.animate(2, Rect.new(0, 0, 100, 100), Rect.new(200, 0, 100, 100), 0, 100)
+    for reason in 0..4 {
+        let s = two_panes()
+        s.config.cursor_follows_focus = true
+        let p = FocusPointer { hover: 1, pending_warp: .None }
+        assert !p.request(2, true, a)
+        p.foreground(2)
+        assert p.pending_warp == .Some(2)
+        if reason == 0 { p.foreground(99) }
+        if reason == 1 { let _ = s.dispatch_action(.TogglePause) }
+        if reason == 2 { let _ = s.on_window_destroyed(2) }
+        if reason == 3 { let _ = s.dispatch_action(.ToggleCursorFollowsFocus) }
+        assert p.after_frame(s, a).is_none()
+        assert p.pending_warp.is_none() && p.hover == 1
+    }
 }

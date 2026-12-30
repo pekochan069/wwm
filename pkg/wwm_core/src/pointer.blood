@@ -1,0 +1,42 @@
+namespace wwm_core
+
+@derive(Copy)
+pub struct FocusPointer {
+    pub hover: u64
+    pub pending_warp: Option<u64>
+}
+
+/// Returns whether focus should warp immediately. A newer request supersedes any pending warp.
+pub fn FocusPointer.request(mut p: FocusPointer, id: u64, enabled: bool, a: Animator) -> bool {
+    p.pending_warp = .None
+    if !enabled { return false }
+    if !a.has_track(id) { return true }
+    p.pending_warp = .Some(id)
+    false
+}
+
+pub fn FocusPointer.record_warp(mut p: FocusPointer, id: u64, warped: bool) {
+    if warped { p.hover = id }
+}
+
+pub fn FocusPointer.poll(mut p: FocusPointer, id: u64, s: WmState) -> bool {
+    let focus = p.hover != id && s.index(id) < s.windows.len()
+    p.hover = id
+    focus
+}
+
+/// Consume a deferred warp only after the final placement has been applied.
+pub fn FocusPointer.after_frame(mut p: FocusPointer, s: WmState, a: Animator) -> Option<u64> {
+    let .Some(id) = p.pending_warp else { return .None }
+    if !s.config.cursor_follows_focus || s.paused || s.index(id) >= s.windows.len() {
+        p.pending_warp = .None
+        return .None
+    }
+    if a.has_track(id) { return .None }
+    p.pending_warp = .None
+    .Some(id)
+}
+
+pub fn FocusPointer.foreground(mut p: FocusPointer, id: u64) {
+    if p.pending_warp != .Some(id) { p.pending_warp = .None }
+}

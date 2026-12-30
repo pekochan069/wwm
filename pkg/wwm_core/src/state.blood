@@ -572,7 +572,7 @@ pub fn WmState.plan(mut s: WmState) -> ApplyPlan {
                 })
                 if visible && active && border.enabled && border.use_overlay && ws.fullscreen == 0 {
                     let clip = if floating { Rect.empty() } else { mon.bounds }
-                    p.border = .Some(BorderTarget { clip, window_id: id, rect: r, color, width: scale_px(border.width, mon.dpi), visible })
+                    p.border = .Some(BorderTarget { monitor_id: mon.id, clip, window_id: id, rect: r, color, width: scale_px(border.width, mon.dpi), visible })
                 }
             }
         }

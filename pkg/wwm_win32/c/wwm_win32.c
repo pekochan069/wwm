@@ -617,7 +617,7 @@ static void hide_border(void) {
 
 void wwm_win32_border_rect(Id id, int x, int y, int rw, int rh, int width,
                            unsigned rgb, unsigned use_rect, int clip_x,
-                           int clip_y, int clip_w, int clip_h, unsigned has_clip) {
+                           int clip_y, int clip_w, int clip_h) {
   BOOL supplied = use_rect && rw > 0 && rh > 0;
   if (!overlay)
     return;
@@ -630,7 +630,7 @@ void wwm_win32_border_rect(Id id, int x, int y, int rw, int rh, int width,
   }
   r = supplied ? (RECT){x, y, x + rw, y + rh} : frame(h, r);
   unsigned mode = 0;
-  if (h != dragging && has_clip && clip_w > 0 && clip_h > 0) {
+  if (h != dragging && clip_w > 0 && clip_h > 0) {
     mode = 1;
   } else {
     HMONITOR mon = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
@@ -707,9 +707,7 @@ void wwm_win32_border_rect(Id id, int x, int y, int rw, int rh, int width,
     UpdateWindow(overlay);
   }
 }
-void wwm_win32_border(Id id, int width, unsigned rgb) {
-  wwm_win32_border_rect(id, 0, 0, 0, 0, width, rgb, 0, 0, 0, 0, 0, 0);
-}
+void wwm_win32_hide_border(void) { hide_border(); }
 
 static BOOL place(const Placement *p, HDWP *batch, unsigned method, BOOL dwm) {
   HWND h = hwnd(p->id);
@@ -792,10 +790,42 @@ void wwm_win32_apply(const Placement *items, size_t n, unsigned method,
   }
 }
 Id wwm_win32_foreground(void) { return (Id)GetForegroundWindow(); }
-void wwm_win32_focus(Id id, unsigned warp) {
+
+typedef struct {
+  int x, y;
+} FocusPoint;
+
+int wwm_win32_focus_point(int l, int t, int r, int b, int fl, int ft, int fr,
+                          int fb, unsigned has_frame, FocusPoint *out) {
+  if (has_frame && fr > fl && fb > ft) {
+    l = fl;
+    t = ft;
+    r = fr;
+    b = fb;
+  }
+  if (!out || r <= l || b <= t)
+    return 0;
+  *out = (FocusPoint){(int)(((int64_t)l + r) / 2), (int)(((int64_t)t + b) / 2)};
+  return 1;
+}
+
+int wwm_win32_warp_cursor(Id id) {
+  HWND target = hwnd(id);
+  RECT r;
+  if (GetForegroundWindow() != target || !GetWindowRect(target, &r))
+    return 0;
+  RECT f = frame(target, r);
+  FocusPoint point;
+  if (!wwm_win32_focus_point(r.left, r.top, r.right, r.bottom, f.left, f.top,
+                             f.right, f.bottom, 1, &point))
+    return 0;
+  return SetCursorPos(point.x, point.y) != FALSE;
+}
+
+int wwm_win32_focus(Id id, unsigned warp) {
   HWND target = hwnd(id);
   if (!IsWindow(target))
-    return;
+    return 0;
   if (IsIconic(target))
     ShowWindow(target, SW_RESTORE);
   if (GetForegroundWindow() != target)
@@ -821,12 +851,9 @@ void wwm_win32_focus(Id id, unsigned warp) {
     if (attached_fg)
       AttachThreadInput(self, fg, FALSE);
   }
-  RECT r;
-  if (warp && GetForegroundWindow() == target && GetWindowRect(target, &r)) {
-    r = frame(target, r);
-    SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-  }
+  return warp && wwm_win32_warp_cursor(id);
 }
+
 void wwm_win32_close_window(Id id) { PostMessageW(hwnd(id), WM_CLOSE, 0, 0); }
 
 #define MAX_LAUNCH_WORKERS 16

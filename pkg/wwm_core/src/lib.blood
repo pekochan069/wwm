@@ -441,6 +441,7 @@ pub struct WindowPlacement {
 /// Active focus border overlay target.
 @derive(Copy, Eq, Show)
 pub struct BorderTarget {
+    pub monitor_id: u64
     /// Monitor bounds for tiles. An empty clip lets Win32 follow a floating frame.
     pub clip: Rect
     pub window_id: u64
