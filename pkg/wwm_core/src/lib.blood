@@ -380,6 +380,8 @@ pub enum Action {
     SetLayout(LayoutKind)
     ToggleAnimation
     SetAnimation(bool)
+    ToggleCursorFollowsFocus
+    SetCursorFollowsFocus(bool)
     SetCorner(CornerPreference)
     ToggleCorner
     TogglePause
@@ -414,6 +416,7 @@ pub enum WmEvent {
     LayoutChanged { workspace: str, layout: LayoutKind }
     PausedChanged { paused: bool }
     AnimationChanged { enabled: bool }
+    CursorFollowsFocusChanged { enabled: bool }
     CornerChanged { corner: CornerPreference }
     ModeChanged { mode: str }
     MonitorsChanged { count: u64 }
