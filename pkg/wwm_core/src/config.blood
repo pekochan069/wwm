@@ -175,15 +175,15 @@ pub struct WmConfig {
 /// Builds a sane, GlazeWM-familiar default configuration out of the box.
 pub fn WmConfig.default_config() -> WmConfig {
     let ws: Vec<WorkspaceConfig> = [
-        WorkspaceConfig { name: "1", bind_monitor: .Some(0), layout: .None, keep_alive: true },
-        WorkspaceConfig { name: "2", bind_monitor: .Some(0), layout: .None, keep_alive: false },
-        WorkspaceConfig { name: "3", bind_monitor: .Some(0), layout: .None, keep_alive: false },
-        WorkspaceConfig { name: "4", bind_monitor: .Some(0), layout: .None, keep_alive: false },
-        WorkspaceConfig { name: "5", bind_monitor: .Some(0), layout: .None, keep_alive: false },
-        WorkspaceConfig { name: "6", bind_monitor: .Some(1), layout: .None, keep_alive: false },
-        WorkspaceConfig { name: "7", bind_monitor: .Some(1), layout: .None, keep_alive: false },
-        WorkspaceConfig { name: "8", bind_monitor: .Some(1), layout: .None, keep_alive: false },
-        WorkspaceConfig { name: "9", bind_monitor: .Some(1), layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "1", bind_monitor: .None, layout: .None, keep_alive: true },
+        WorkspaceConfig { name: "2", bind_monitor: .None, layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "3", bind_monitor: .None, layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "4", bind_monitor: .None, layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "5", bind_monitor: .None, layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "6", bind_monitor: .None, layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "7", bind_monitor: .None, layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "8", bind_monitor: .None, layout: .None, keep_alive: false },
+        WorkspaceConfig { name: "9", bind_monitor: .None, layout: .None, keep_alive: false },
     ]
 
     let rules: Vec<WindowRule> = [

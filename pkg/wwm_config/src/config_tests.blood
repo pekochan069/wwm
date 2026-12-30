@@ -266,3 +266,16 @@ test "return aliases enter" {
     assert parse_key("alt+return") == .Some(wwm_core.KeyStroke { mods: 1, vk: 13 })
     assert parse_key("alt+return") == parse_key("alt+enter")
 }
+
+test "corner styles accept aliases and reject unknown values" {
+    for name in ["square", "none", "sharp"] {
+        let result = try parse("[general]\ncorner_preference='$name'")
+        assert result.is_ok()
+        let .Some(c) = result.ok() else { assert false; return }
+        assert c.corner_preference == .Square
+    }
+    assert parse("[general]\ncorner_preference='round'")?.corner_preference == .Round
+    assert parse("[general]\ncorner_preference='round_small'")?.corner_preference == .RoundSmall
+    assert parse("[general]\ncorner_preference='default'")?.corner_preference == .Default
+    assert (try parse("[general]\ncorner_preference='triangle'")).is_err()
+}
