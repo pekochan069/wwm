@@ -126,6 +126,11 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
         "exec" => return .Some(.Exec(rest))
         "cycle-layout" => return .Some(.CycleLayoutWorkspace(rest))
         "workspace" => return .Some(.FocusWorkspace(rest))
+        "move-workspace-monitor" => {
+            if args.len() != 2 { return .None }
+            let .Some(target) = wwm_core.MonitorTarget.parse(args[1]) else { return .None }
+            return .Some(.MoveWorkspaceToMonitor(target))
+        }
         "move-workspace" => return .Some(.MoveToWorkspace(rest))
         "move-follow-workspace" => return .Some(.MoveAndFollowWorkspace(rest))
         "mode" => return .Some(.EnterMode(rest))
@@ -148,7 +153,6 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
         "move" => .Some(.MoveDir(d))
         "focus-monitor" => .Some(.FocusMonitor(d))
         "move-monitor" => .Some(.MoveWindowToMonitor(d))
-        "move-workspace-monitor" => .Some(.MoveWorkspaceToMonitor(d))
         _ => .None
     }
 }

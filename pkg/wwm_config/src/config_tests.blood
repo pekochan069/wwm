@@ -173,3 +173,37 @@ test "workspace declarations and rules limit names to 256 bytes" {
         assert result.is_err()
     }
 }
+
+test "workspace monitor actions accept exactly one direction, cycle or index" {
+    for d in ["left", "h"] { assert parse_action("move-workspace-monitor $d") == .Some(.MoveWorkspaceToMonitor(.Dir(.Left))) }
+    for d in ["right", "l"] { assert parse_action("move-workspace-monitor $d") == .Some(.MoveWorkspaceToMonitor(.Dir(.Right))) }
+    for d in ["up", "k"] { assert parse_action("move-workspace-monitor $d") == .Some(.MoveWorkspaceToMonitor(.Dir(.Up))) }
+    for d in ["down", "j"] { assert parse_action("move-workspace-monitor $d") == .Some(.MoveWorkspaceToMonitor(.Dir(.Down))) }
+    assert parse_action("move-workspace-monitor next") == .Some(.MoveWorkspaceToMonitor(.Next))
+    assert parse_action("move-workspace-monitor prev") == .Some(.MoveWorkspaceToMonitor(.Prev))
+    assert parse_action("move-workspace-monitor 0") == .Some(.MoveWorkspaceToMonitor(.Index(0)))
+    assert parse_action("move-workspace-monitor 63") == .Some(.MoveWorkspaceToMonitor(.Index(63)))
+    for bad in ["", "64", "-1", "+0", "bad", "1a", "next extra", "18446744073709551616"] {
+        assert parse_action("move-workspace-monitor $bad").is_none()
+    }
+    for bad in [" 0", "1 ", "０"] { assert wwm_core.MonitorTarget.parse(bad).is_none() }
+}
+
+test "workspace monitor shortcuts use Alt Shift arrows and M by default" {
+    let binds = wwm_core.WmConfig.default_config().keybinds
+    assert binds.contains(wwm_core.KeybindConfig {
+        mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0x25 }, action: .MoveWorkspaceToMonitor(.Dir(.Left))
+    })
+    assert binds.contains(wwm_core.KeybindConfig {
+        mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0x28 }, action: .MoveWorkspaceToMonitor(.Dir(.Down))
+    })
+    assert binds.contains(wwm_core.KeybindConfig {
+        mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0x26 }, action: .MoveWorkspaceToMonitor(.Dir(.Up))
+    })
+    assert binds.contains(wwm_core.KeybindConfig {
+        mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0x27 }, action: .MoveWorkspaceToMonitor(.Dir(.Right))
+    })
+    assert binds.contains(wwm_core.KeybindConfig {
+        mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0x4D }, action: .MoveWorkspaceToMonitor(.Next)
+    })
+}

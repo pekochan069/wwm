@@ -283,6 +283,11 @@ priv fn default_keybinds() -> Vec<KeybindConfig> {
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x4A, .SwapDir(.Down)))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x4B, .SwapDir(.Up)))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x4C, .SwapDir(.Right)))
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x25, .MoveWorkspaceToMonitor(.Dir(.Left))))
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x28, .MoveWorkspaceToMonitor(.Dir(.Down))))
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x26, .MoveWorkspaceToMonitor(.Dir(.Up))))
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x27, .MoveWorkspaceToMonitor(.Dir(.Right))))
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x4D, .MoveWorkspaceToMonitor(.Next)))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x58, .Flip(.Axis(.Horizontal))))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x59, .Flip(.Axis(.Vertical))))
 

@@ -207,3 +207,10 @@ test "bar stream disconnects on an oversized newline terminated frame" {
         assert !stream.is_connected()
     }
 }
+
+test "dispatch routes workspace monitor targets" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    assert route(s, request_line("dispatch move-workspace-monitor next")).action == .Some(.MoveWorkspaceToMonitor(.Next))
+    assert route(s, request_line("dispatch move-workspace-monitor 1")).action == .Some(.MoveWorkspaceToMonitor(.Index(1)))
+    assert route(s, request_line("dispatch move-workspace-monitor right")).action == .Some(.MoveWorkspaceToMonitor(.Dir(.Right)))
+}
