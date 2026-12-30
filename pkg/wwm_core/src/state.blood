@@ -680,7 +680,8 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
     let p = ApplyPlan.empty()
     if s.paused || s.monitors.is_empty() {
         match action {
-            .Quit | .ReloadConfig | .TogglePause | .SetPause(_) | .ToggleAnimation | .SetAnimation(_) | .ToggleCorner | .SetCorner(_) => ()
+            .Quit | .ReloadConfig | .TogglePause | .SetPause(_) | .ToggleAnimation | .SetAnimation(_) |
+            .ToggleCorner | .SetCorner(_) | .ToggleCursorFollowsFocus | .SetCursorFollowsFocus(_) => ()
             _ => return p
         }
     }
@@ -694,6 +695,8 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
         .SetCorner(c) => s.set_corner_preference(c)
         .ToggleAnimation => s.set_animation_enabled(!s.config.animation.enabled)
         .SetAnimation(on) => s.set_animation_enabled(on)
+        .ToggleCursorFollowsFocus => s.set_cursor_follows_focus(!s.config.cursor_follows_focus)
+        .SetCursorFollowsFocus(on) => s.set_cursor_follows_focus(on)
         .TogglePause => {
             let was = s.paused
             s.set_paused(!was)
@@ -828,6 +831,13 @@ pub fn WmState.set_animation_enabled(mut s: WmState, enabled: bool) {
     s.revision += 1
     s.config.animation.enabled = enabled
     s.events.push(.AnimationChanged { enabled })
+}
+
+pub fn WmState.set_cursor_follows_focus(mut s: WmState, enabled: bool) {
+    if s.config.cursor_follows_focus == enabled { return }
+    s.revision += 1
+    s.config.cursor_follows_focus = enabled
+    s.events.push(.CursorFollowsFocusChanged { enabled })
 }
 
 pub fn WmState.set_paused(mut s: WmState, paused: bool) {

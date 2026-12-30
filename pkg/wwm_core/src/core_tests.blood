@@ -482,6 +482,33 @@ test "stacked monitors sort by y then id at equal x" {
     assert s.monitors[2].id == 2
 }
 
+test "cursor follows focus reports its default in state" {
+    let s = WmState.new(WmConfig.default_config())
+    assert s.json("state").contains("\"cursor_follows_focus\":false")
+}
+
+test "cursor follows focus changes once per transition while paused or without monitors" {
+    let s = WmState.new(WmConfig.default_config())
+    let rev = s.revision
+    let _ = s.dispatch_action(.ToggleCursorFollowsFocus)
+    let _ = s.dispatch_action(.SetCursorFollowsFocus(true))
+    assert s.revision == rev + 1 && s.config.cursor_follows_focus
+    assert s.json("state").contains("\"cursor_follows_focus\":true")
+    let enabled = s.drain_events()
+    assert enabled.len() == 1
+    assert enabled[0].json() == "{\"event\":\"CursorFollowsFocusChanged\",\"enabled\":true}"
+    let _ = s.dispatch_action(.SetPause(true))
+    let _ = s.drain_events()
+    let paused_rev = s.revision
+    let _ = s.dispatch_action(.SetCursorFollowsFocus(false))
+    let _ = s.dispatch_action(.SetCursorFollowsFocus(false))
+    assert s.revision == paused_rev + 1 && !s.config.cursor_follows_focus
+    assert s.json("state").contains("\"cursor_follows_focus\":false")
+    let disabled = s.drain_events()
+    assert disabled.len() == 1
+    assert disabled[0].json() == "{\"event\":\"CursorFollowsFocusChanged\",\"enabled\":false}"
+}
+
 test "animation state emits changes once" {
     let s = two_panes()
     let _ = s.drain_events()
