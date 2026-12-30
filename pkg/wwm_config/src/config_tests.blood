@@ -269,10 +269,7 @@ test "return aliases enter" {
 
 test "corner styles accept aliases and reject unknown values" {
     for name in ["square", "none", "sharp"] {
-        let result = try parse("[general]\ncorner_preference='$name'")
-        assert result.is_ok()
-        let .Some(c) = result.ok() else { assert false; return }
-        assert c.corner_preference == .Square
+        assert parse("[general]\ncorner_preference='$name'")?.corner_preference == .Square
     }
     assert parse("[general]\ncorner_preference='round'")?.corner_preference == .Round
     assert parse("[general]\ncorner_preference='round_small'")?.corner_preference == .RoundSmall
