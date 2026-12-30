@@ -1,5 +1,16 @@
 namespace wwm_ipc
 
+test "cursor follows focus routes direct and dispatched commands" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    assert route(s, request_line("toggle-cursor-follows-focus")).action == .Some(.ToggleCursorFollowsFocus)
+    assert route(s, request_line("cursor-follows-focus on")).action == .Some(.SetCursorFollowsFocus(true))
+    assert route(s, request_line("cursor-follows-focus off")).action == .Some(.SetCursorFollowsFocus(false))
+    assert route(s, request_line("cursor-follows-focus toggle")).action == .Some(.ToggleCursorFollowsFocus)
+    assert route(s, request_line("cursor-follows-focus\ton")).action == .Some(.SetCursorFollowsFocus(true))
+    assert route(s, request_line("dispatch cursor-follows-focus on")).action == .Some(.SetCursorFollowsFocus(true))
+    assert route(s, request_line("cursor-follows-focus bad")).action.is_none()
+}
+
 test "JSON requests, query selection and dispatch routing" {
     let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
     assert route(s, request_line("ping")).body.contains("pong")

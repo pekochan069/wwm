@@ -34,10 +34,13 @@ pub fn route(s: wwm_core.WmState, line: str) -> Reply {
     } else {
         match cmd {
             "reload" | "reconcile" | "pause" | "resume" | "toggle-pause" | "toggle-animation" | "toggle-corner" |
-            "animation on" | "animation off" | "animation toggle" => r.action = wwm_config.parse_action(cmd)
+            "toggle-cursor-follows-focus" | "animation on" | "animation off" | "animation toggle" => r.action = wwm_config.parse_action(cmd)
             _ => ()
         }
-        if cmd.starts_with("corner ") || cmd.starts_with("corner\t") { r.action = wwm_config.parse_action(cmd) }
+        if cmd.starts_with("corner ") || cmd.starts_with("corner\t") ||
+           cmd.starts_with("cursor-follows-focus ") || cmd.starts_with("cursor-follows-focus\t") {
+            r.action = wwm_config.parse_action(cmd)
+        }
         if cmd.starts_with("dispatch ") { r.action = wwm_config.parse_action(cmd[9..cmd.len()]) }
         if r.action.is_some() { r.body = "{\"ok\":true}" }
     }
