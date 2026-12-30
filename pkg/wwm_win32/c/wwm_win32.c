@@ -822,8 +822,10 @@ void wwm_win32_focus(Id id, unsigned warp) {
       AttachThreadInput(self, fg, FALSE);
   }
   RECT r;
-  if (warp && GetForegroundWindow() == target && GetWindowRect(target, &r))
+  if (warp && GetForegroundWindow() == target && GetWindowRect(target, &r)) {
+    r = frame(target, r);
     SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+  }
 }
 void wwm_win32_close_window(Id id) { PostMessageW(hwnd(id), WM_CLOSE, 0, 0); }
 
@@ -1185,6 +1187,7 @@ static UINT msg_taskbar_created;
 static HICON tray_icons[2];
 static BOOL tray_paused, tray_anim_enabled, tray_square_corners,
     tray_autostart_enabled;
+static BOOL tray_cursor_follows_focus;
 static wchar_t tray_tip[128];
 
 static HICON create_tray_icon(BOOL paused) {
@@ -1247,7 +1250,8 @@ static void notify_tray(DWORD action) {
 }
 
 void wwm_win32_tray_update(unsigned paused, unsigned anim, unsigned square_corners,
-                           unsigned autostart, const char *tip, size_t len) {
+                           unsigned cursor_follows_focus, unsigned autostart,
+                           const char *tip, size_t len) {
   wchar_t next[128] = {0};
   // At most three UTF-8 bytes per UTF-16 code unit.
   size_t n = min(len, (size_t)381);
@@ -1263,6 +1267,7 @@ void wwm_win32_tray_update(unsigned paused, unsigned anim, unsigned square_corne
   tray_paused = !!paused;
   tray_anim_enabled = !!anim;
   tray_square_corners = !!square_corners;
+  tray_cursor_follows_focus = !!cursor_follows_focus;
   tray_autostart_enabled = !!autostart;
   lstrcpynW(tray_tip, next, ARRAYSIZE(tray_tip));
   if (tray_window && (!tray_added || changed))
@@ -1290,6 +1295,8 @@ static void tray_menu(HWND h) {
   AppendMenuW(menu, tray_paused ? MF_CHECKED : 0, 1001, L"Pause Tiling");
   AppendMenuW(menu, tray_anim_enabled ? MF_CHECKED : 0, 1002, L"Animations");
   AppendMenuW(menu, tray_square_corners ? MF_CHECKED : 0, 1007, L"Square Corners");
+  AppendMenuW(menu, tray_cursor_follows_focus ? MF_CHECKED : 0, 1008,
+              L"Cursor Follows Focus");
   AppendMenuW(menu, tray_autostart_enabled ? MF_CHECKED : 0, 1003,
               L"Start with Windows");
   LeaveCriticalSection(&tray_lock);
@@ -1304,7 +1311,7 @@ static void tray_menu(HWND h) {
                        pt.x, pt.y, h, NULL);
   PostMessageW(h, WM_NULL, 0, 0);
   DestroyMenu(menu);
-  if (cmd >= 1001 && cmd <= 1007)
+  if (cmd >= 1001 && cmd <= 1008)
     post_tray_command(cmd - 1000);
 }
 
@@ -1421,6 +1428,7 @@ static void stop_tray(void) {
     tray_thread = tray_ready = NULL;
     tray_paused = tray_anim_enabled = tray_autostart_enabled = FALSE;
     tray_square_corners = FALSE;
+    tray_cursor_follows_focus = FALSE;
     tray_tip[0] = 0;
     DeleteCriticalSection(&tray_lock);
   }

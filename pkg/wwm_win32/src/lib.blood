@@ -78,7 +78,7 @@ priv extern service Win32Ffi {
     fn full_path(path: [u8], mut out: [u8]) -> i32 = "wwm_win32_full_path"
     fn autostart_status() -> i32 = "wwm_win32_autostart_status"
     fn autostart_set(enable: u32, path: [u8]) -> i32 = "wwm_win32_autostart_set"
-    fn tray_update(paused: u32, anim: u32, square_corners: u32, autostart: u32, tip: [u8]) = "wwm_win32_tray_update"
+    fn tray_update(paused: u32, anim: u32, square_corners: u32, cursor_follows_focus: u32, autostart: u32, tip: [u8]) = "wwm_win32_tray_update"
     fn init_dpi() -> i32 = "wwm_win32_init_dpi"
     fn monitors(mut out: [Raw]) -> i32 = "wwm_win32_monitors"
     fn windows(id: u64, mut out: [Raw]) -> i32 = "wwm_win32_windows"
@@ -153,7 +153,7 @@ pub service Win32 default Win32.Live {
     fn full_path(path: str) -> str
     fn autostart_status() -> bool
     fn autostart_set(enable: bool, config_path: str) -> bool
-    fn tray_update(paused: bool, anim_enabled: bool, square_corners: bool, autostart_enabled: bool, tip: str)
+    fn tray_update(paused: bool, anim_enabled: bool, square_corners: bool, cursor_follows_focus: bool, autostart_enabled: bool, tip: str)
     fn init_dpi() -> bool
     fn list_monitors() -> Vec<wwm_core.MonitorInfo>
     fn list_windows() -> Vec<wwm_core.WindowInfo>
@@ -214,8 +214,8 @@ pub layer Win32.Live: Win32 needs { Win32Ffi } {
     fn autostart_set(enable: bool, config_path: str) -> bool {
         Win32Ffi.autostart_set(flag(enable), std.bytes.of_str(config_path)) != 0
     }
-    fn tray_update(paused: bool, anim_enabled: bool, square_corners: bool, autostart_enabled: bool, tip: str) {
-        Win32Ffi.tray_update(flag(paused), flag(anim_enabled), flag(square_corners), flag(autostart_enabled), std.bytes.of_str(tip))
+    fn tray_update(paused: bool, anim_enabled: bool, square_corners: bool, cursor_follows_focus: bool, autostart_enabled: bool, tip: str) {
+        Win32Ffi.tray_update(flag(paused), flag(anim_enabled), flag(square_corners), flag(cursor_follows_focus), flag(autostart_enabled), std.bytes.of_str(tip))
     }
 
     fn init_dpi() -> bool {
