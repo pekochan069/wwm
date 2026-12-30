@@ -1033,6 +1033,7 @@ test "workspace push keeps the destination workspace and prefers an occupied rep
     let _ = s.drain_events()
     let rev = s.revision
     let p = s.dispatch_action(.MoveWorkspaceToMonitor(.Dir(.Right)))
+    assert p.focus_window == .Some(2)
     assert s.workspaces[5].monitor == 1 && !s.workspaces[5].active
     assert s.workspaces[2].active && !s.workspaces[1].active
     assert s.current == 0 && s.workspaces[0].active && s.workspaces[0].monitor == 1
