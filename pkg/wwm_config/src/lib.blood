@@ -100,6 +100,7 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
             "reconcile" => .Some(.Reconcile)
             "toggle-corner" => .Some(.ToggleCorner)
             "toggle-animation" => .Some(.ToggleAnimation)
+            "toggle-cursor-follows-focus" => .Some(.ToggleCursorFollowsFocus)
             "toggle-pause" => .Some(.TogglePause)
             "pause" => .Some(.SetPause(true))
             "resume" => .Some(.SetPause(false))
@@ -114,6 +115,12 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
             if rest == "toggle" { return .Some(.ToggleCorner) }
             let .Some(c) = wwm_core.CornerPreference.parse(rest) else { return .None }
             return .Some(.SetCorner(c))
+        }
+        "cursor-follows-focus" => return match rest {
+            "on" => .Some(.SetCursorFollowsFocus(true))
+            "off" => .Some(.SetCursorFollowsFocus(false))
+            "toggle" => .Some(.ToggleCursorFollowsFocus)
+            _ => .None
         }
         "animation" => return match rest {
             "on" => .Some(.SetAnimation(true))

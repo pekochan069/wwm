@@ -1,5 +1,15 @@
 namespace wwm_config
 
+test "cursor follows focus actions require a valid mode" {
+    assert parse_action("toggle-cursor-follows-focus") == .Some(.ToggleCursorFollowsFocus)
+    assert parse_action("cursor-follows-focus on") == .Some(.SetCursorFollowsFocus(true))
+    assert parse_action("cursor-follows-focus off") == .Some(.SetCursorFollowsFocus(false))
+    assert parse_action("cursor-follows-focus toggle") == .Some(.ToggleCursorFollowsFocus)
+    assert parse_action("cursor-follows-focus\ton") == .Some(.SetCursorFollowsFocus(true))
+    assert parse_action("cursor-follows-focus maybe").is_none()
+    assert parse_action("cursor-follows-focus on extra").is_none()
+}
+
 test "flip actions accept only one optional split target" {
     assert parse_action("flip") == .Some(.Flip(.Parent))
     assert parse_action("flip parent") == .Some(.Flip(.Parent))
