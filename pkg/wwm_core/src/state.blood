@@ -186,6 +186,11 @@ priv fn WmState.activate(mut s: WmState, j: u64) {
     }
 }
 
+priv fn WmState.occupied(s: WmState, i: u64) -> bool {
+    for w in s.windows { if w.ws == i { return true } }
+    false
+}
+
 priv fn WmState.select(mut s: WmState, j: u64) {
     if s.current != j || !s.workspaces[j].active { s.revision += 1 }
     s.activate(j)
@@ -194,8 +199,7 @@ priv fn WmState.select(mut s: WmState, j: u64) {
     // configured slots so named bindings and monitor identity remain stable.
     for i in 0..s.workspaces.len() {
         if s.workspaces[i].active || s.workspaces[i].keep_alive || !s.workspaces[i].history.is_empty() { continue }
-        let occupied = for w in s.windows { if w.ws == i { break true } } else { false }
-        if occupied { continue }
+        if s.occupied(i) { continue }
         let kind = s.config.default_layout
         for c in s.config.workspaces {
             if c.name == s.workspaces[i].name {
@@ -505,6 +509,43 @@ priv fn WmState.next_monitor(s: WmState, d: Direction) -> u64 {
     if find_neighbor(monitors, m, d) is .Some(dest) { dest } else { m }
 }
 
+priv fn WmState.resolve_monitor(s: WmState, target: MonitorTarget) -> Option<u64> {
+    let m = s.workspaces[s.current].monitor
+    let n = s.monitors.len()
+    if n <= 1 { return .None }
+    let dest = match target {
+        .Dir(d) => s.next_monitor(d)
+        .Next => (m + 1) % n
+        .Prev => (m + n - 1) % n
+        .Index(idx) => idx
+    }
+    if dest < n && dest != m { .Some(dest) } else { .None }
+}
+
+priv fn WmState.move_workspace_to_monitor(mut s: WmState, target: MonitorTarget) {
+    let .Some(dest) = s.resolve_monitor(target) else { return }
+    let other = s.active(dest)
+    if other == s.workspaces.len() { return }
+    let j = s.current
+    let m = s.workspaces[j].monitor
+    let replacement = s.workspaces.len()
+    for i in 0..s.workspaces.len() {
+        if i == j || s.workspaces[i].monitor != m { continue }
+        if replacement == s.workspaces.len() { replacement = i }
+        if s.occupied(i) { replacement = i; break }
+    }
+    if replacement == s.workspaces.len() {
+        s.workspaces[other].monitor = m
+        s.workspaces[other].home = s.monitors[m].name.clone()
+        s.workspaces[other].active = true
+    }
+    s.workspaces[j].monitor = dest
+    s.workspaces[j].home = s.monitors[dest].name.clone()
+    if replacement < s.workspaces.len() { s.activate(replacement) }
+    s.revision += 1
+    s.select(j)
+}
+
 priv fn WmState.adjacent_workspace(s: WmState, d: Direction) -> Option<u64> {
     let dest = s.next_monitor(d)
     if dest == s.workspaces[s.current].monitor { return .None }
@@ -630,17 +671,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
         .MoveWindowToMonitor(d) => {
             if s.adjacent_workspace(d) is .Some(dest) { s.transfer(id, dest) }
         }
-        .MoveWorkspaceToMonitor(d) => {
-            if s.adjacent_workspace(d) is .Some(other) {
-                let dest = s.workspaces[other].monitor
-                s.revision += 1
-                s.workspaces[other].monitor = m
-                s.workspaces[other].home = s.monitors[m].name.clone()
-                s.workspaces[j].monitor = dest
-                s.workspaces[j].home = s.monitors[dest].name.clone()
-                s.select(j)
-            }
-        }
+        .MoveWorkspaceToMonitor(target) => s.move_workspace_to_monitor(target)
         .FocusDir(d) => {
             if s.focus_target(j, id, d) is .Some(target) { let _ = s.on_window_focused(target) }
             else if s.adjacent_workspace(d) is .Some(dest) { s.select(dest) }

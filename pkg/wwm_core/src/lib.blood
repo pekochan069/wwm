@@ -121,6 +121,29 @@ pub fn Direction.name(d: Direction) -> str {
 }
 
 @derive(Copy, Eq, Show)
+pub enum MonitorTarget {
+    Dir(Direction)
+    Next
+    Prev
+    Index(u64)
+}
+
+pub fn MonitorTarget.parse(s: str) -> Option<MonitorTarget> {
+    if s == "next" { return .Some(.Next) }
+    if s == "prev" { return .Some(.Prev) }
+    if Direction.parse(s) is .Some(d) { return .Some(.Dir(d)) }
+    if s.is_empty() { return .None }
+    let index: u64 = 0
+    for i in 0..s.len() {
+        let digit = s.byte(i)
+        if digit < 48 || digit > 57 { return .None }
+        index = index * 10 + (digit - 48).to_u64()
+        if index > 63 { return .None }
+    }
+    .Some(.Index(index))
+}
+
+@derive(Copy, Eq, Show)
 pub enum FlipTarget {
     Parent
     Root
@@ -347,7 +370,7 @@ pub enum Action {
     MoveAndFollowWorkspace(str)
     FocusMonitor(Direction)
     MoveWindowToMonitor(Direction)
-    MoveWorkspaceToMonitor(Direction)
+    MoveWorkspaceToMonitor(MonitorTarget)
     BalanceTree
     EnterMode(str)
     ExitMode

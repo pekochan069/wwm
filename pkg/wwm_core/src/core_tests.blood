@@ -432,7 +432,7 @@ test "monitor actions at an edge or missing active workspace are no-ops" {
     for d in [Direction.Up, Direction.Right] {
         let _ = s.dispatch_action(.FocusMonitor(d))
         let _ = s.dispatch_action(.MoveWindowToMonitor(d))
-        let _ = s.dispatch_action(.MoveWorkspaceToMonitor(d))
+        let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Dir(d)))
         let _ = s.dispatch_action(.FocusDir(d))
     }
     assert s.drain_events().is_empty()
@@ -976,4 +976,73 @@ test "default config snaps focus border without gliding on focus change" {
     a.plan_transition(cfg, [], [], .Some(left), .Some(right), 0, [], false, 0)
     assert !a.is_active()
     assert a.tick_frame(50, .Some(right)).border == .Some(right)
+}
+
+test "workspace push keeps the destination workspace and prefers an occupied replacement" {
+    let s = two_panes()
+    let monitors: Vec<MonitorInfo> = [monitor(1, 0, 96), monitor(2, 1600, 96)]
+    let _ = s.on_monitors_changed(monitors)
+    let _ = s.dispatch_action(.ToggleFloating)
+    let _ = s.dispatch_action(.FocusWorkspace("3"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "C", "app", 1))
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    let _ = s.drain_events()
+    let rev = s.revision
+    let p = s.dispatch_action(.MoveWorkspaceToMonitor(.Dir(.Right)))
+    assert s.workspaces[5].monitor == 1 && !s.workspaces[5].active
+    assert s.workspaces[2].active && !s.workspaces[1].active
+    assert s.current == 0 && s.workspaces[0].active && s.workspaces[0].monitor == 1
+    assert s.revision > rev && s.workspaces[s.current].focus() == 2
+    assert s.windows[0].ws == 0 && !s.windows[0].floating
+    assert s.windows[1].ws == 0 && s.windows[1].floating
+    for i in 0..2 {
+        assert p.placements[i].window_id == i + 1 && p.placements[i].visible
+        assert p.placements[i].visible_rect.x >= 1600
+    }
+    assert s.drain_events().contains(WmEvent.WorkspaceFocused { workspace: "1", monitor_id: 2 })
+    assert s.workspaces[0].home == "display2"
+    let _ = s.on_monitors_changed(monitors)
+    assert s.workspaces[0].monitor == 1 && s.workspaces[0].active
+}
+
+test "sole workspace swaps with the destination active workspace" {
+    let c = WmConfig.default_config()
+    for i in 1..c.workspaces.len() { c.workspaces[i].bind_monitor = .Some(1) }
+    let s = WmState.new(move c)
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    assert s.workspaces[1].active && s.workspaces[1].monitor == 1
+    let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Dir(.Right)))
+    assert s.workspaces[1].monitor == 0 && s.workspaces[1].active
+    assert s.workspaces[1].home == "display1"
+    assert s.current == 0 && s.workspaces[0].monitor == 1 && s.workspaces[0].active
+    assert s.workspaces[0].home == "display2"
+}
+
+test "workspace monitor cycles wrap and indices select a specific display" {
+    let s = two_panes()
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96), monitor(3, 3200, 96)])
+    let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Prev))
+    assert s.workspaces[0].monitor == 2 && s.workspaces[1].active
+    let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Next))
+    assert s.workspaces[0].monitor == 0 && !s.workspaces[1].active
+    let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Index(1)))
+    assert s.workspaces[0].monitor == 1 && s.workspaces[1].active
+}
+
+test "unavailable workspace monitor targets leave revision and events unchanged" {
+    let s = two_panes()
+    let _ = s.drain_events()
+    let initial = s.revision
+    for target in [MonitorTarget.Next, MonitorTarget.Prev, MonitorTarget.Index(1)] {
+        let _ = s.dispatch_action(.MoveWorkspaceToMonitor(target))
+    }
+    assert s.revision == initial && s.drain_events().is_empty()
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    let _ = s.drain_events()
+    let rev = s.revision
+    for target in [MonitorTarget.Index(0), MonitorTarget.Index(2), MonitorTarget.Dir(.Left)] {
+        let _ = s.dispatch_action(.MoveWorkspaceToMonitor(target))
+        assert s.revision == rev && s.drain_events().is_empty()
+        assert s.current == 0 && s.workspaces[0].monitor == 0
+    }
 }
