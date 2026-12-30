@@ -1533,3 +1533,54 @@ test "pending pointer warp cancels on foreground change pause removal or disable
         assert p.pending_warp.is_none() && p.hover == 1
     }
 }
+
+test "pending warp suspends mouse focus until placement completes" {
+    let s = two_panes()
+    s.config.focus_follows_mouse = true
+    s.config.cursor_follows_focus = true
+    let a = Animator.new()
+    a.animate(2, Rect.new(0, 0, 100, 100), Rect.new(200, 0, 100, 100), 0, 100)
+    let p = FocusPointer { hover: 2, pending_warp: .None }
+    assert !p.request(2, true, a)
+    assert !p.poll(1, s)
+    assert p.hover == 2
+    let _ = a.tick_frame(100, .None)
+    assert p.after_frame(s, a) == .Some(2)
+    p.record_warp(2, true)
+    assert p.poll(1, s)
+}
+
+test "pending warp cancels when the sole window loses focus or visibility" {
+    for reason in 0..3 {
+        let s = WmState.new(WmConfig.default_config())
+        s.config.cursor_follows_focus = true
+        let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+        let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "app", 1))
+        let a = Animator.new()
+        a.animate(1, Rect.new(0, 0, 100, 100), Rect.new(200, 0, 100, 100), 0, 100)
+        let p = FocusPointer { hover: 0, pending_warp: .None }
+        assert !p.request(1, true, a)
+        if reason == 0 { let _ = s.dispatch_action(.FocusWorkspace("2")) }
+        if reason == 1 { let _ = s.on_window_minimized(1) }
+        if reason == 2 { let _ = s.dispatch_action(.MoveToWorkspace("2")) }
+        assert p.after_frame(s, a).is_none()
+        assert p.pending_warp.is_none()
+    }
+}
+
+test "active border snaps across monitors without an old border" {
+    let s = two_panes()
+    let src = s.plan().border
+    let dst = s.on_window_focused(1).border
+    let .Some(remote) = dst else { assert false; return }
+    remote.monitor_id = 2
+    remote.rect.x += 1600
+    let cfg = AnimationConfig.default_config()
+    cfg.border_glide = true
+    let a = Animator.new()
+    a.plan_transition(cfg, [], [], src, dst, 0, [], false, 0)
+    assert a.border_track.is_some()
+    a.plan_transition(cfg, [], [], .None, .Some(remote), 0, [], false, 10)
+    assert a.border_track.is_none()
+    assert a.tick_frame(10, .Some(remote)).border == .Some(remote)
+}

@@ -629,19 +629,21 @@ void wwm_win32_border_rect(Id id, int x, int y, int rw, int rh, int width,
     return;
   }
   r = supplied ? (RECT){x, y, x + rw, y + rh} : frame(h, r);
-  unsigned mode = 0;
+  unsigned mode;
   if (h != dragging && clip_w > 0 && clip_h > 0) {
     mode = 1;
   } else {
     HMONITOR mon = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi = {sizeof(mi)};
-    if (mon && GetMonitorInfoW(mon, &mi)) {
-      clip_x = mi.rcMonitor.left;
-      clip_y = mi.rcMonitor.top;
-      clip_w = mi.rcMonitor.right - clip_x;
-      clip_h = mi.rcMonitor.bottom - clip_y;
-      mode = 2;
+    if (!mon || !GetMonitorInfoW(mon, &mi)) {
+      hide_border();
+      return;
     }
+    clip_x = mi.rcMonitor.left;
+    clip_y = mi.rcMonitor.top;
+    clip_w = mi.rcMonitor.right - clip_x;
+    clip_h = mi.rcMonitor.bottom - clip_y;
+    mode = 2;
   }
 
   BorderGeometry g;
@@ -805,7 +807,8 @@ int wwm_win32_focus_point(int l, int t, int r, int b, int fl, int ft, int fr,
   }
   if (!out || r <= l || b <= t)
     return 0;
-  *out = (FocusPoint){(int)(((int64_t)l + r) / 2), (int)(((int64_t)t + b) / 2)};
+  *out = (FocusPoint){(int)((int64_t)l + ((int64_t)r - l) / 2),
+                      (int)((int64_t)t + ((int64_t)b - t) / 2)};
   return 1;
 }
 
@@ -818,6 +821,8 @@ int wwm_win32_warp_cursor(Id id) {
   FocusPoint point;
   if (!wwm_win32_focus_point(r.left, r.top, r.right, r.bottom, f.left, f.top,
                              f.right, f.bottom, 1, &point))
+    return 0;
+  if (GetForegroundWindow() != target)
     return 0;
   return SetCursorPos(point.x, point.y) != FALSE;
 }
