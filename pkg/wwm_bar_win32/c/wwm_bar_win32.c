@@ -5,6 +5,7 @@
 #include <shellscalingapi.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 #include <windows.h>
 #include <windowsx.h>
@@ -217,7 +218,6 @@ void wwm_bar_win32_metrics(RawMetrics *out, size_t cap) {
 typedef struct {
   RECT rect;
   wchar_t *text;
-  int width;
   unsigned zone, kind, clickable;
 } Segment;
 
@@ -266,13 +266,96 @@ static int hit(const Bar *bar, POINT p) {
   return -1;
 }
 
+typedef struct {
+  uint32_t zone;
+  int32_t width;
+} RawLayoutItem;
+
+typedef struct {
+  int32_t left, top, right, bottom;
+} RawRect;
+
+void wwm_bar_win32_layout_rects(int32_t bar_w, int32_t bar_h, uint32_t dpi,
+                                uint32_t bottom, const RawLayoutItem *items,
+                                size_t count, RawRect *out, size_t out_cap) {
+  size_t n = min(count, out_cap);
+  if (!n)
+    return;
+  memset(out, 0, n * sizeof(*out));
+  if (bar_w <= 0 || bar_h <= 0)
+    return;
+
+  int eff_dpi = dpi ? (int)dpi : 96;
+  int gap = MulDiv(5, eff_dpi, 96);
+  int pad = MulDiv(9, eff_dpi, 96);
+  int inset = MulDiv(3, eff_dpi, 96);
+  int content_top = bottom ? 1 : 0;
+  int content_bottom = bar_h - (bottom ? 0 : 1);
+  if (content_bottom <= content_top) {
+    content_top = 0;
+    content_bottom = bar_h;
+  }
+  int top = content_top + inset, bot = content_bottom - inset;
+  if (bot <= top) {
+    top = content_top;
+    bot = content_bottom;
+  }
+
+  int left = pad, right = bar_w - pad;
+  // Allocate trailing widgets first so the clock stays visible on narrow
+  // displays.
+  for (size_t i = n; i-- > 0 && right > left;) {
+    const RawLayoutItem *s = &items[i];
+    if (s->zone != Right || s->width <= 0)
+      continue;
+    int start = max(left, right - s->width);
+    out[i] = (RawRect){start, top, right, bot};
+    right = start - gap;
+  }
+  for (size_t i = 0; i < n && left < right; ++i) {
+    const RawLayoutItem *s = &items[i];
+    if (s->zone != Left || s->width <= 0)
+      continue;
+    int end = left + min(right - left, s->width);
+    out[i] = (RawRect){left, top, end, bot};
+    left = end + min(gap, right - end);
+  }
+
+  int64_t center_total = 0;
+  for (size_t i = 0; i < n; ++i) {
+    if (items[i].zone == Center && items[i].width > 0) {
+      if (center_total)
+        center_total += gap;
+      center_total += items[i].width;
+    }
+  }
+  if (!center_total || left >= right)
+    return;
+  int64_t cx = ((int64_t)bar_w - center_total) / 2;
+  if (cx + center_total > right)
+    cx = right - center_total;
+  if (cx < left)
+    cx = left;
+  for (size_t i = 0; i < n && cx < right; ++i) {
+    if (items[i].zone != Center || items[i].width <= 0)
+      continue;
+    int64_t end = min((int64_t)right, cx + items[i].width);
+    out[i] = (RawRect){(int32_t)cx, top, (int32_t)end, bot};
+    cx = end + gap;
+  }
+}
+
 static void layout(Bar *bar, const RawBar *raw) {
-  int gap = px(bar, 5), pad = px(bar, 9), inset = px(bar, 3);
-  int left = pad, right = raw->w - pad;
-  int center_width = 0;
+  if (bar->count <= 0)
+    return;
+  size_t n = bar->count;
+  RawLayoutItem *items = calloc(n, sizeof(*items));
+  RawRect *rects = calloc(n, sizeof(*rects));
+  if (!items || !rects)
+    goto cleanup;
   HDC dc = GetDC(bar->hwnd);
   if (!dc)
-    return;
+    goto cleanup;
   int saved = SaveDC(dc);
   for (int i = 0; i < bar->count; ++i) {
     Segment *s = &bar->segments[i];
@@ -281,39 +364,21 @@ static void layout(Bar *bar, const RawBar *raw) {
     SelectObject(dc, semibold(s->kind) ? bar->bold : bar->normal);
     SIZE size = {0};
     GetTextExtentPoint32W(dc, s->text, (int)wcslen(s->text), &size);
-    s->width = size.cx + px(bar, s->zone == Right ? 10 : 16);
-    if (s->zone == Center)
-      center_width += s->width + gap;
+    items[i].zone = s->zone;
+    items[i].width = size.cx + px(bar, s->zone == Right ? 10 : 16);
   }
   RestoreDC(dc, saved);
   ReleaseDC(bar->hwnd, dc);
-  // Allocate trailing widgets first so the clock stays visible on narrow
-  // displays.
-  for (int i = bar->count - 1; i >= 0 && right > left; --i) {
-    Segment *s = &bar->segments[i];
-    if (s->zone != Right || !s->width)
-      continue;
-    int start = max(left, right - s->width);
-    s->rect = (RECT){start, inset, right, raw->h - inset};
-    right = start - gap;
+
+  wwm_bar_win32_layout_rects(raw->w, raw->h, raw->dpi, bar->theme.bottom,
+                             items, n, rects, n);
+  for (size_t i = 0; i < n; ++i) {
+    RawRect r = rects[i];
+    bar->segments[i].rect = (RECT){r.left, r.top, r.right, r.bottom};
   }
-  for (int i = 0; i < bar->count && left < right; ++i) {
-    Segment *s = &bar->segments[i];
-    if (s->zone != Left || !s->width)
-      continue;
-    int end = min(right, left + s->width);
-    s->rect = (RECT){left, inset, end, raw->h - inset};
-    left = end + gap;
-  }
-  left += max(0, (right - left - center_width + gap) / 2);
-  for (int i = 0; i < bar->count && left < right; ++i) {
-    Segment *s = &bar->segments[i];
-    if (s->zone != Center || !s->width)
-      continue;
-    int end = min(right, left + s->width);
-    s->rect = (RECT){left, inset, end, raw->h - inset};
-    left = end + gap;
-  }
+cleanup:
+  free(rects);
+  free(items);
 }
 
 static COLORREF color(uint32_t rgb) { return RGB(rgb >> 16, rgb >> 8, rgb); }

@@ -75,7 +75,24 @@ pub struct BarEvent {
     pub b: u32
 }
 
+@repr(C)
+@derive(Copy)
+priv struct RawLayoutItem {
+    priv zone: u32
+    priv width: i32
+}
+
+@repr(C)
+@derive(Copy, Eq, Show)
+priv struct RawRect {
+    priv left: i32
+    priv top: i32
+    priv right: i32
+    priv bottom: i32
+}
+
 priv extern service BarWin32Ffi {
+    fn layout_rects(bar_w: i32, bar_h: i32, dpi: u32, bottom: u32, items: [RawLayoutItem], mut out: [RawRect]) = "wwm_bar_win32_layout_rects"
     fn init_dpi() -> i32 = "wwm_bar_win32_init_dpi"
     fn hide_console() = "wwm_bar_win32_hide_console"
     fn exe_dir(mut out: [u8]) -> i32 = "wwm_bar_win32_exe_dir"
