@@ -537,9 +537,11 @@ priv fn WmState.move_workspace_to_monitor(mut s: WmState, target: MonitorTarget)
     if replacement == s.workspaces.len() {
         s.workspaces[other].monitor = m
         s.workspaces[other].home = s.monitors[m].name.clone()
+        s.workspaces[other].resume_active = false
     }
     s.workspaces[j].monitor = dest
     s.workspaces[j].home = s.monitors[dest].name.clone()
+    s.workspaces[j].resume_active = false
     if replacement < s.workspaces.len() { s.activate(replacement) }
     s.revision += 1
     s.select(j)
