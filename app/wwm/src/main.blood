@@ -127,7 +127,9 @@ priv fn Desktop.refresh(mut d: Desktop) needs { wwm_win32.Win32, std.sys.Clock, 
     if monitors.is_empty() { return }
     let _ = d.state.on_monitors_changed(monitors)
     let _ = d.state.reconcile(wwm_win32.Win32.list_windows())
-    let p = d.state.on_window_focused(wwm_win32.Win32.foreground())
+    let fg = wwm_win32.Win32.foreground()
+    d.pointer.foreground(fg)
+    let p = d.state.on_window_focused(fg)
     d.apply(p)
 }
 

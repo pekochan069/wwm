@@ -20,6 +20,7 @@ pub fn FocusPointer.record_warp(mut p: FocusPointer, id: u64, warped: bool) {
 }
 
 pub fn FocusPointer.poll(mut p: FocusPointer, id: u64, s: WmState) -> bool {
+    if p.pending_warp.is_some() { return false }
     let focus = p.hover != id && s.index(id) < s.windows.len()
     p.hover = id
     focus
@@ -28,7 +29,10 @@ pub fn FocusPointer.poll(mut p: FocusPointer, id: u64, s: WmState) -> bool {
 /// Consume a deferred warp only after the final placement has been applied.
 pub fn FocusPointer.after_frame(mut p: FocusPointer, s: WmState, a: Animator) -> Option<u64> {
     let .Some(id) = p.pending_warp else { return .None }
-    if !s.config.cursor_follows_focus || s.paused || s.index(id) >= s.windows.len() {
+    let i = s.index(id)
+    if !s.config.cursor_follows_focus || s.paused || i >= s.windows.len()
+        || s.windows[i].info.is_minimized || !s.workspaces[s.windows[i].ws].active
+        || s.workspaces[s.current].focus() != id {
         p.pending_warp = .None
         return .None
     }

@@ -257,7 +257,7 @@ pub fn Animator.plan_transition(mut a: Animator, config: AnimationConfig, old_ta
         }
     }
     if a.border_track is .Some(bt) {
-        if bt.window_id != nb.window_id { a.clear_border() }
+        if bt.window_id != nb.window_id || bt.monitor_id != nb.monitor_id { a.clear_border() }
         else if bt.target_rect != nb.rect {
             a.animate_border(nb, bt.start_rect, now_ms, config.border_duration_ms, config.curve)
         } else {
