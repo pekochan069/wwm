@@ -1157,6 +1157,52 @@ priv fn dual_state() -> WmState {
     s
 }
 
+test "remote replacement reserves an empty workspace for reconnect" {
+    let c = WmConfig.default_config()
+    c.workspaces = c.workspaces.slice(0, 3)
+    let s = WmState.new(move c)
+    let screens: Vec<MonitorInfo> = [monitor(1, 0, 96), monitor(2, 1600, 96), monitor(3, 3200, 96)]
+    let _ = s.on_monitors_changed(screens)
+    let _ = s.on_monitors_changed(screens.slice(0, 2))
+    assert s.current == 0 && s.workspaces[2].resume_active
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    assert s.workspaces[1].monitor == 0 && s.workspaces[1].active
+    assert s.workspaces[2].home == "display3"
+    assert s.workspaces[2].resume_active
+    let _ = s.on_monitors_changed(screens)
+    assert s.workspaces[2].active && s.workspaces[2].monitor == 2
+}
+
+test "removing a workspace stanza releases its pin and keep alive flag" {
+    let c = WmConfig.default_config()
+    c.workspaces[8].bind_monitor = .Some(1)
+    c.workspaces[8].keep_alive = true
+    let s = WmState.new(move c)
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    let next = WmConfig.default_config()
+    next.workspaces = next.workspaces.slice(0, 8)
+    let _ = s.reload(move next)
+    assert s.workspaces[8].bind_monitor == .None
+    assert !s.workspaces[8].keep_alive
+    let _ = s.dispatch_action(.FocusWorkspace("9"))
+    assert s.current == 8 && s.workspaces[8].monitor == 0
+}
+
+test "unpinning a hidden fallback workspace keeps its window hidden on hotplug" {
+    let c = WmConfig.default_config()
+    c.workspaces[1].bind_monitor = .Some(2)
+    let s = WmState.new(move c)
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    assert s.on_window_shown(WindowInfo.default_normal(2, "A", "app", 1)).placements[0].visible
+    assert !s.dispatch_action(.FocusWorkspace("1")).placements[0].visible
+    let _ = s.reload(WmConfig.default_config())
+    let p = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    assert s.workspaces[1].home == "display1"
+    assert s.workspaces[1].monitor == 0 && !s.workspaces[1].active
+    assert p.placements[0].window_id == 2 && !p.placements[0].visible
+}
+
 test "pulling an empty workspace preserves a disconnected replacement home" {
     let c = WmConfig.default_config()
     c.workspaces[8].bind_monitor = .Some(2)

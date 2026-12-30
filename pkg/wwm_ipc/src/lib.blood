@@ -37,7 +37,7 @@ pub fn route(s: wwm_core.WmState, line: str) -> Reply {
             "animation on" | "animation off" | "animation toggle" => r.action = wwm_config.parse_action(cmd)
             _ => ()
         }
-        if cmd.starts_with("corner ") { r.action = wwm_config.parse_action(cmd) }
+        if cmd.starts_with("corner ") || cmd.starts_with("corner\t") { r.action = wwm_config.parse_action(cmd) }
         if cmd.starts_with("dispatch ") { r.action = wwm_config.parse_action(cmd[9..cmd.len()]) }
         if r.action.is_some() { r.body = "{\"ok\":true}" }
     }
