@@ -61,11 +61,20 @@ priv struct BorderGeometry {
     inner_bottom: i32
 }
 
+@repr(C)
+@derive(Copy)
+priv struct FocusPoint {
+    x: i32
+    y: i32
+}
+
 priv extern service Win32Ffi {
+    fn focus_point(l: i32, t: i32, r: i32, b: i32, fl: i32, ft: i32, fr: i32, fb: i32,
+        has_frame: u32, @ptr mut out: [FocusPoint]) -> i32 = "wwm_win32_focus_point"
     fn border_geometry(x: i32, y: i32, w: i32, h: i32, width: i32, cx: i32, cy: i32, cw: i32, ch: i32,
         mode: u32, @ptr mut out: [BorderGeometry]) -> i32 = "wwm_win32_border_geometry"
     fn border_rect(id: u64, x: i32, y: i32, w: i32, h: i32, width: i32, rgb: u32, use_rect: u32,
-        clip_x: i32, clip_y: i32, clip_w: i32, clip_h: i32, has_clip: u32) = "wwm_win32_border_rect"
+        clip_x: i32, clip_y: i32, clip_w: i32, clip_h: i32) = "wwm_win32_border_rect"
     fn hide_console() = "wwm_win32_hide_console"
     fn is_running() -> i32 = "wwm_win32_is_running"
     fn spawn_background(path: [u8], explicit_config: u32) -> i32 = "wwm_win32_spawn_background"
@@ -84,8 +93,9 @@ priv extern service Win32Ffi {
     fn windows(id: u64, mut out: [Raw]) -> i32 = "wwm_win32_windows"
     fn text(id: u64, field: u32, mut out: [u8]) -> i32 = "wwm_win32_text"
     fn apply(items: [Placement], method: u32, dwm: u32) = "wwm_win32_apply"
-    fn border(id: u64, width: i32, rgb: u32) = "wwm_win32_border"
-    fn focus(id: u64, warp: u32) = "wwm_win32_focus"
+    fn hide_border() = "wwm_win32_hide_border"
+    fn warp_cursor(id: u64) -> i32 = "wwm_win32_warp_cursor"
+    fn focus(id: u64, warp: u32) -> i32 = "wwm_win32_focus"
     fn close_window(id: u64) = "wwm_win32_close_window"
     fn launch(cmd: [u8], args: [u8], dir: [u8]) -> i32 = "wwm_win32_launch"
     fn keys(items: [Key]) = "wwm_win32_keys"
@@ -160,7 +170,8 @@ pub service Win32 default Win32.Live {
     fn window(id: u64) -> Option<wwm_core.WindowInfo>
     fn apply(items: Vec<wwm_core.WindowPlacement>, hide: wwm_core.HideMethod, dwm: bool)
     fn border(target: Option<wwm_core.BorderTarget>)
-    fn focus(id: u64, warp: bool)
+    fn warp_cursor(id: u64) -> bool
+    fn focus(id: u64, warp: bool) -> bool
     fn close_window(id: u64)
     fn launch(spec: wwm_core.LaunchSpec) -> bool
     fn sync_keys(keys: Vec<wwm_core.KeybindConfig>, mode: str, paused: bool)
@@ -177,8 +188,8 @@ priv fn draw_border(target: Option<wwm_core.BorderTarget>, use_rect: bool) needs
         let r = b.rect
         let c = b.clip
         Win32Ffi.border_rect(b.window_id, r.x, r.y, r.w, r.h, b.width, b.color, flag(use_rect),
-            c.x, c.y, c.w, c.h, flag(c.is_valid()))
-    } else { Win32Ffi.border(0, 0, 0) }
+            c.x, c.y, c.w, c.h)
+    } else { Win32Ffi.hide_border() }
 }
 
 pub layer Win32.Live: Win32 needs { Win32Ffi } {
@@ -262,8 +273,11 @@ pub layer Win32.Live: Win32 needs { Win32Ffi } {
         draw_border(target, false)
     }
 
-    fn focus(id: u64, warp: bool) {
-        Win32Ffi.focus(id, flag(warp))
+    fn warp_cursor(id: u64) -> bool {
+        Win32Ffi.warp_cursor(id) != 0
+    }
+    fn focus(id: u64, warp: bool) -> bool {
+        Win32Ffi.focus(id, flag(warp)) != 0
     }
 
     fn close_window(id: u64) {

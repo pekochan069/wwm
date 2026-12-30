@@ -64,3 +64,18 @@ test "border geometry collapses tiny holes and rejects empty regions" {
         assert geometry(0, 0, 40, -1, 0, 0, 2).is_none()
     }
 }
+
+test "focus point prefers visible frame and validates fallback bounds" {
+    provide { Win32Ffi } {
+        let buf: Vec<FocusPoint> = [FocusPoint { x: 0, y: 0 }]
+        assert Win32Ffi.focus_point(93, 100, 907, 707, 100, 100, 900, 700, 1, mut buf.items.slice_mut(0, 1)) == 1
+        assert buf[0].x == 500 && buf[0].y == 400
+        assert Win32Ffi.focus_point(-907, -700, -93, -93, -900, -700, -100, -100, 1, mut buf.items.slice_mut(0, 1)) == 1
+        assert buf[0].x == -500 && buf[0].y == -400
+        assert Win32Ffi.focus_point(93, 100, 907, 707, 100, 100, 900, 700, 0, mut buf.items.slice_mut(0, 1)) == 1
+        assert buf[0].x == 500 && buf[0].y == 403
+        assert Win32Ffi.focus_point(2000000000, 0, 2000000020, 20, 1, 1, 1, 2, 1, mut buf.items.slice_mut(0, 1)) == 1
+        assert buf[0].x == 2000000010 && buf[0].y == 10
+        assert Win32Ffi.focus_point(0, 0, 0, 10, 0, 5, 10, 5, 1, mut buf.items.slice_mut(0, 1)) == 0
+    }
+}

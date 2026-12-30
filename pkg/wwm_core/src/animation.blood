@@ -17,6 +17,7 @@ pub struct WindowAnim {
 
 @derive(Eq, Show)
 pub struct BorderAnim {
+    pub monitor_id: u64
     pub clip: Rect
     pub window_id: u64
     pub start_rect: Rect
@@ -41,6 +42,13 @@ pub struct Animator {
 
 pub fn Animator.new() -> Animator {
     Animator { tracks: [], border_track: .None }
+}
+
+pub fn Animator.has_track(a: Animator, window_id: u64) -> bool {
+    for tr in a.tracks {
+        if tr.window_id == window_id { return true }
+    }
+    false
 }
 
 pub fn Animator.is_active(a: Animator) -> bool {
@@ -238,7 +246,7 @@ pub fn Animator.plan_transition(mut a: Animator, config: AnimationConfig, old_ta
         return
     }
     if old_border is .Some(ob) {
-        if ob.clip.is_valid() && nb.clip.is_valid() && ob.clip != nb.clip {
+        if ob.monitor_id != nb.monitor_id {
             a.clear_border()
             return
         }
@@ -276,7 +284,7 @@ pub fn Animator.animate_border(mut a: Animator, target: BorderTarget, from_rect:
         return
     }
     a.border_track = .Some(BorderAnim {
-        clip: target.clip, window_id: target.window_id, start_rect, target_rect: target.rect, color: target.color,
+        monitor_id: target.monitor_id, clip: target.clip, window_id: target.window_id, start_rect, target_rect: target.rect, color: target.color,
         width: target.width, start_ms: now_ms, duration_ms, curve
     })
 }
@@ -311,7 +319,7 @@ pub fn Animator.tick_frame(mut a: Animator, now_ms: u64, steady_border: Option<B
         }
         let rect = bt.start_rect.lerp_permille(dest, progress(bt.start_ms, bt.duration_ms, bt.curve, now_ms))
         border = .Some(BorderTarget {
-            window_id: bt.window_id, clip: bt.clip, rect, color: bt.color, width: bt.width, visible: true
+            monitor_id: bt.monitor_id, window_id: bt.window_id, clip: bt.clip, rect, color: bt.color, width: bt.width, visible: true
         })
         if now_ms >= bt.start_ms && now_ms - bt.start_ms >= bt.duration_ms.to_u64() {
             a.clear_border()

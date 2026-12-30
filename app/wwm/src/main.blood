@@ -7,7 +7,7 @@ priv struct Desktop {
     border: Option<wwm_core.BorderTarget>
     source: str
     path: str
-    hover: u64
+    pointer: wwm_core.FocusPointer
     bar_retry_at: u64
     running: bool
     initialized: bool
@@ -33,6 +33,10 @@ priv fn Desktop.frame(mut d: Desktop, now: u64) needs { wwm_win32.Win32 } {
     wwm_win32.Win32.apply(items, d.state.config.hide_method, b.enabled && b.use_dwm)
     if d.animator.is_active() { wwm_win32.Win32.border_at(frame.border) }
     else { wwm_win32.Win32.border(d.border) }
+    if d.pointer.after_frame(d.state, d.animator) is .Some(id) {
+        let warped = wwm_win32.Win32.warp_cursor(id)
+        d.pointer.record_warp(id, warped)
+    }
 }
 
 priv fn Desktop.sync_bar(mut d: Desktop, has_bar_peers: bool, now: u64) needs { wwm_win32.Win32, std.sys.Clock, std.sys.Stdio } {
@@ -74,6 +78,7 @@ priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.W
     let c = d.state.config
     wwm_win32.Win32.sync_keys(c.keybinds, d.state.mode, d.state.paused)
     if d.state.paused {
+        d.pointer.pending_warp = .None
         d.animator.clear()
         d.border = .None
         wwm_win32.Win32.border(.None)
@@ -107,10 +112,12 @@ priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.W
     d.animator.plan_transition(c.animation, d.targets, p.placements, d.border, p.border, direction, areas, d.initialized, now)
     d.targets = p.placements.clone()
     d.border = p.border
+    if p.focus_window.is_some() { d.pointer.pending_warp = .None }
     d.frame(now)
     if p.focus_window is .Some(id) {
-        wwm_win32.Win32.focus(id, d.state.config.cursor_follows_focus)
-        d.hover = id
+        let warp = d.pointer.request(id, c.cursor_follows_focus, d.animator)
+        let warped = wwm_win32.Win32.focus(id, warp)
+        d.pointer.record_warp(id, warped)
     }
     d.sync_tray()
 }
@@ -144,6 +151,7 @@ priv fn Desktop.reload(mut d: Desktop, force: bool) needs { std.sys.Fs, std.sys.
         std.sys.Stdio.eprintln("wwm: port change requires restart")
         config.ipc_port = d.state.config.ipc_port
     }
+    if !config.cursor_follows_focus { d.pointer.pending_warp = .None }
     let _ = d.state.reload(move config)
     d.bar_retry_at = 0
     d.refresh()
@@ -203,6 +211,7 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
         return
     }
     if e.kind == 4 {
+        d.pointer.foreground(id)
         if known {
             let p = d.state.on_window_focused(id)
             d.apply(p)
@@ -213,7 +222,11 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
         }
         return
     }
-    if e.kind == 5 { d.animator.remove(id); return }
+    if e.kind == 5 {
+        if d.pointer.pending_warp == .Some(id) { d.pointer.pending_warp = .None }
+        d.animator.remove(id)
+        return
+    }
     if e.kind == 7 {
         if d.border is .Some(b) {
             if b.window_id == id && !d.animator.is_active() { wwm_win32.Win32.border(d.border) }
@@ -277,10 +290,9 @@ priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.s
         }
         if !d.state.paused && d.state.config.focus_follows_mouse {
             let hover = wwm_win32.Win32.hover()
-            if d.hover != hover && d.state.index(hover) < d.state.windows.len() {
-                wwm_win32.Win32.focus(hover, false)
+            if d.pointer.poll(hover, d.state) {
+                let _ = wwm_win32.Win32.focus(hover, false)
             }
-            d.hover = hover
         }
         let now = now_ms()
         if now >= check_at {
@@ -432,7 +444,8 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, 
         return 0
     }
     let desktop = Desktop { state, animator: wwm_core.Animator.new(), targets: [], border: .None,
-        source, path, hover: 0, bar_retry_at: 0, running: true, initialized: false, autostart: false,
+        source, path, pointer: wwm_core.FocusPointer { hover: 0, pending_warp: .None },
+        bar_retry_at: 0, running: true, initialized: false, autostart: false,
         explicit_config: explicit, ready_event, last_ws: 0, last_mon: 0, drag_override: .None }
     desktop.run()?
 }
