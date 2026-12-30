@@ -24,7 +24,7 @@ Use `--init-config [PATH]` to write the starter file. It defaults to `wwm.toml` 
 
 Test live management on a disposable desktop first. Running `wwm.exe` validates the config, starts one background instance per Windows session and waits up to five seconds for startup. Use `--foreground` or `-f` to keep console diagnostics and Ctrl+C available.
 
-Right-click the tray icon to pause tiling, toggle animations or Start with Windows, reload config, reconcile windows or quit. Hover for the workspace and layout. Double-click to pause or resume. While paused, the icon turns amber and only resume, toggle-pause and quit bindings are intercepted. Resuming rescans windows.
+Right-click the tray icon to toggle Animations, Square Corners or Start with Windows. You can also pause tiling, reload config, reconcile windows or quit. Hover for the workspace and layout. Double-click to pause or resume. While paused, the icon turns amber and only resume, toggle-pause and quit bindings are intercepted. Resuming rescans windows.
 
 ```powershell
 .\wwm.exe --autostart status
@@ -59,13 +59,17 @@ Quit from the tray, press Alt+Shift+E or use `wwmctl dispatch quit`. Normal shut
 | Alt + Shift + Q | Close focused window |
 | Alt + Shift + R | Reload configuration |
 
-Monitor indices start at zero from the left. Gaps and padding use 96-DPI logical pixels. Configured workspace slots remain addressable when empty. Leaving an empty workspace resets layout overrides unless `keep_alive` is true.
+Gaps and padding use 96-DPI logical pixels. The parser supports the tables and one-line scalar assignments in the example file. Each explicitly defined array of tables replaces its built-in list. Invalid edits leave the previous configuration active. Restart for port changes.
 
-The parser supports the tables and one-line scalar assignments in the example file. Each explicitly defined array of tables replaces its built-in list. Invalid edits leave the previous configuration active. Restart for port changes.
+## Workspaces and monitors
+
+By default, the primary monitor starts on workspace 1. Secondary monitors start on workspaces 2, 3 and so on from left to right. Monitor indices still start at 0 on the left. To pin a workspace to the leftmost monitor, set `bind_monitor = 0` in its `[[workspace]]` entry.
+
+An empty, unpinned workspace opens on the current monitor when you switch to it or move a window there, even if another monitor was showing it. Workspaces with windows stay on their monitor. Leaving an empty workspace resets layout overrides unless `keep_alive` is true.
 
 Use `move-workspace-monitor <left|right|up|down|next|prev|INDEX>` in a keybind or run `wwmctl dispatch move-workspace-monitor next`. Directions also accept `h`, `l`, `k` and `j` for left, right, up and down. `next` and `prev` wrap around. Numeric indices run from 0 to 63.
 
-Focus follows the workspace and its windows. The destination's previous workspace stays there, inactive. The original monitor activates a remaining workspace, preferring one with windows. If none remain, the monitors swap active workspaces. An invalid target or the current monitor leaves everything in place.
+Focus follows the workspace and its windows. The destination's previous workspace stays there, inactive. The original monitor activates a remaining workspace, preferring one with windows. If none remain, it takes an unassigned workspace. If none are available, the monitors swap active workspaces. An invalid target or the current monitor leaves everything in place.
 
 ## App shortcuts
 
@@ -127,6 +131,12 @@ border_glide = false
 ```
 
 Other curves are `linear`, `ease_out_quint` and `ease_out_expo`. Use `wwmctl pause`, `wwmctl resume` or `wwmctl animation on|off|toggle` for runtime changes.
+
+## Window corners
+
+Set `corner_preference` in `[general]` to `round` (the wwm default), `round_small`, `square` or `default` (let Windows decide). Set `corner` in a `[[rule]]` entry to override it for matching windows. The aliases `none` and `sharp` mean `square`, `rounded` means `round` and `small` means `round_small`.
+
+Use `corner <style|toggle>` or `toggle-corner` in a keybind or IPC dispatch. From the command line, run `wwmctl corner default|square|round|round_small|toggle`. Toggling Square Corners switches from `square` to `round` and from any other style to `square`.
 
 ## IPC
 
