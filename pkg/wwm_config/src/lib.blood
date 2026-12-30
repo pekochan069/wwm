@@ -43,7 +43,7 @@ pub fn parse_key(s: str) -> Option<wwm_core.KeyStroke> {
             let vk: u32 = match part {
                 "escape" => 27
                 "esc" => 27
-                "enter" => 13
+                "enter" | "return" => 13
                 "space" => 32
                 "left" => 37
                 "right" => 39
@@ -208,6 +208,7 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
         source.clone()
     }
     let c = wwm_core.WmConfig.default_config()
+    let apps: Vec<wwm_core.KeybindConfig> = []
     let section = ""
     let line: u64 = 0
     let seen: Vec<str> = []
@@ -234,6 +235,13 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
                     if !seen.contains(section) { c.rules.clear() }
                     index = c.rules.len()
                     c.rules.push(wwm_core.WindowRule.empty(""))
+                }
+                "[[app]]" => {
+                    index = apps.len()
+                    apps.push(wwm_core.KeybindConfig {
+                        mode: "default", stroke: wwm_core.KeyStroke { mods: 0, vk: 0 },
+                        action: .Launch(wwm_core.LaunchSpec { command: "", args: "", dir: "" })
+                    })
                 }
                 "[[keybind]]" => {
                     if !seen.contains(section) { c.keybinds.clear() }
@@ -364,6 +372,26 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
                 let .Some(value) = parse_color(string_value(v, line)?) else { fail invalid(line, path) }
                 c.rules[index].border_color = .Some(value)
             }
+            "[[app]].key" => {
+                let .Some(value) = parse_key(string_value(v, line)?) else { fail invalid(line, path) }
+                apps[index].stroke = value
+            }
+            "[[app]].mode" => {
+                let mode = string_value(v, line)?
+                if mode.trim().is_empty() { fail invalid(line, path) }
+                apps[index].mode = mode
+            }
+            "[[app]].command" | "[[app]].args" | "[[app]].dir" => {
+                let value = string_value(v, line)?
+                if key == "command" && value.trim().is_empty() { fail invalid(line, path) }
+                let .Launch(spec) = apps[index].action.clone() else { fail invalid(line, path) }
+                match key {
+                    "command" => spec.command = value
+                    "args" => spec.args = value
+                    _ => spec.dir = value
+                }
+                apps[index].action = .Launch(spec)
+            }
             "[[keybind]].mode" => c.keybinds[index].mode = string_value(v, line)?
             "[[keybind]].key" => {
                 let .Some(value) = parse_key(string_value(v, line)?) else { fail invalid(line, path) }
@@ -377,11 +405,24 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
         }
     }
     validate(section, fields, start)?
+    for app in apps {
+        let i = c.keybinds.len()
+        while i > 0 {
+            i -= 1
+            if c.keybinds[i].mode == app.mode && c.keybinds[i].stroke == app.stroke {
+                let _ = c.keybinds.try_remove(i)
+            }
+        }
+        c.keybinds.push(app.clone())
+    }
     c
 }
 
 priv fn validate(section: str, fields: Vec<str>, line: u64) fails { ConfigError } {
     if section == "[[workspace]]" && !fields.contains("name") { fail invalid(line, "workspace without name") }
+    if section == "[[app]]" && (!fields.contains("key") || !fields.contains("command")) {
+        fail invalid(line, "app requires key and command")
+    }
     if section == "[[keybind]]" && (!fields.contains("key") || !fields.contains("action")) {
         fail invalid(line, "keybind requires key and action")
     }

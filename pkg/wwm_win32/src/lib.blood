@@ -71,7 +71,7 @@ priv extern service Win32Ffi {
     fn border(id: u64, width: i32, rgb: u32) = "wwm_win32_border"
     fn focus(id: u64, warp: u32) = "wwm_win32_focus"
     fn close_window(id: u64) = "wwm_win32_close_window"
-    fn launch(cmd: [u8]) -> i32 = "wwm_win32_launch"
+    fn launch(cmd: [u8], args: [u8], dir: [u8]) -> i32 = "wwm_win32_launch"
     fn keys(items: [Key]) = "wwm_win32_keys"
     fn start() -> i32 = "wwm_win32_start"
     fn shutdown() = "wwm_win32_shutdown"
@@ -146,7 +146,7 @@ pub service Win32 default Win32.Live {
     fn border(target: Option<wwm_core.BorderTarget>)
     fn focus(id: u64, warp: bool)
     fn close_window(id: u64)
-    fn launch(cmd: str) -> bool
+    fn launch(spec: wwm_core.LaunchSpec) -> bool
     fn sync_keys(keys: Vec<wwm_core.KeybindConfig>, mode: str, paused: bool)
     fn start() -> bool
     fn shutdown()
@@ -249,8 +249,8 @@ pub layer Win32.Live: Win32 needs { Win32Ffi } {
         Win32Ffi.close_window(id)
     }
 
-    fn launch(cmd: str) -> bool {
-        Win32Ffi.launch(std.bytes.of_str(cmd)) != 0
+    fn launch(spec: wwm_core.LaunchSpec) -> bool {
+        Win32Ffi.launch(std.bytes.of_str(spec.command), std.bytes.of_str(spec.args), std.bytes.of_str(spec.dir)) != 0
     }
 
     fn sync_keys(keys: Vec<wwm_core.KeybindConfig>, mode: str, paused: bool) {

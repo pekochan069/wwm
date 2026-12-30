@@ -359,3 +359,22 @@ action = "workspace 9"
 [[keybind]]
 key = "alt+shift+9"
 action = "move-follow-workspace 9"
+
+# [[app]] adds shortcuts without replacing the default [[keybind]] list.
+# The last app wins for the same key and mode (default mode is "default").
+# Use PATH executables, App Paths (chrome, msedge), .cmd/.bat, .lnk,
+# URIs (ms-settings:) or %ENV% paths. Uncomment a complete block to enable it.
+# [[app]]
+# key = "alt+return"
+# command = "wt.exe"
+
+# [[app]]
+# key = "alt+c"
+# command = "chrome"
+# args = "--new-window"
+
+# [[app]]
+# key = "alt+e"
+# command = "code"
+# args = "."
+# dir = "%USERPROFILE%"

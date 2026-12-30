@@ -66,8 +66,8 @@ priv fn Desktop.sync_tray(d: Desktop) needs { wwm_win32.Win32 } {
 priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.Win32, std.sys.Clock, std.sys.Stdio } {
     if p.quit_requested { d.running = false; return }
     if p.close_window is .Some(id) { wwm_win32.Win32.close_window(id) }
-    if p.exec_command is .Some(cmd) {
-        if !wwm_win32.Win32.launch(cmd) { std.sys.Stdio.eprintln("wwm: CreateProcess failed") }
+    if p.launch is .Some(spec) {
+        if !wwm_win32.Win32.launch(spec) { std.sys.Stdio.eprintln("wwm: failed to launch app") }
     }
     let now = now_ms()
     let c = d.state.config

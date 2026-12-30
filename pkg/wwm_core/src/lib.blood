@@ -345,6 +345,13 @@ pub fn WindowInfo.default_normal(id: u64, title: str, exe_name: str, monitor_id:
     }
 }
 
+@derive(Eq, Show)
+pub struct LaunchSpec {
+    pub command: str
+    pub args: str
+    pub dir: str
+}
+
 /// Commands executed by the WM (from hotkeys, IPC, or CLI).
 @derive(Eq, Show)
 pub enum Action {
@@ -377,6 +384,7 @@ pub enum Action {
     ReloadConfig
     Reconcile
     Exec(str)
+    Launch(LaunchSpec)
     Quit
 }
 
@@ -427,7 +435,7 @@ pub struct ApplyPlan {
     pub focus_window: Option<u64>
     pub border: Option<BorderTarget>
     pub close_window: Option<u64>
-    pub exec_command: Option<str>
+    pub launch: Option<LaunchSpec>
     pub reconcile_requested: bool
     pub reload_requested: bool
     pub quit_requested: bool
@@ -439,7 +447,7 @@ pub fn ApplyPlan.empty() -> ApplyPlan {
         focus_window: .None
         border: .None
         close_window: .None
-        exec_command: .None
+        launch: .None
         reconcile_requested: false
         reload_requested: false
         quit_requested: false

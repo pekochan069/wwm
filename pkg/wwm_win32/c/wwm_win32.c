@@ -9,6 +9,9 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <limits.h>
+#include <objbase.h>
+#include <stdio.h>
+#include <wctype.h>
 
 #define PATH_CAP 32768
 static HANDLE instance_mutex;
@@ -754,22 +757,119 @@ void wwm_win32_focus(Id id, unsigned warp) {
     SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2);
 }
 void wwm_win32_close_window(Id id) { PostMessageW(hwnd(id), WM_CLOSE, 0, 0); }
-int wwm_win32_launch(const char *cmd, size_t n) {
-  if (!n || n >= 32767 || memchr(cmd, 0, n))
+
+typedef struct {
+  wchar_t *file, *params, *dir;
+} LaunchJob;
+
+static void free_launch(LaunchJob *job) {
+  free(job->file);
+  free(job->params);
+  free(job->dir);
+  free(job);
+}
+
+static BOOL launch_text(const char *s, size_t len, wchar_t *out) {
+  out[0] = 0;
+  return !len || (s && len < 32767 && !memchr(s, 0, len) &&
+                  wide(s, len, out, PATH_CAP));
+}
+
+static wchar_t *trim_launch(wchar_t *s) {
+  while (iswspace(*s))
+    ++s;
+  size_t n = wcslen(s);
+  while (n && iswspace(s[n - 1]))
+    s[--n] = 0;
+  return s;
+}
+
+static wchar_t *unquote_launch(wchar_t *s) {
+  size_t n = wcslen(s);
+  if (n >= 2 && *s == L'"' && s[n - 1] == L'"') {
+    s[n - 1] = 0;
+    return s + 1;
+  }
+  return s;
+}
+
+static wchar_t *expand_launch(const wchar_t *s) {
+  wchar_t expanded[PATH_CAP];
+  DWORD n = ExpandEnvironmentStringsW(s, expanded, PATH_CAP);
+  return n && n <= PATH_CAP ? _wcsdup(expanded) : NULL;
+}
+
+static BOOL resolve_launch(LaunchJob *job, wchar_t *file, wchar_t *params,
+                           wchar_t *dir) {
+  file = trim_launch(file);
+  params = trim_launch(params);
+  dir = unquote_launch(trim_launch(dir));
+  BOOL split = FALSE;
+  if (*params) {
+    file = unquote_launch(file);
+  } else if (*file == L'"') {
+    wchar_t *end = wcschr(++file, L'"');
+    if (!end)
+      return FALSE;
+    *end = 0;
+    params = trim_launch(end + 1);
+  } else {
+    split = TRUE;
+  }
+
+  job->file = wcsstr(file, L"://") ? _wcsdup(file) : expand_launch(file);
+  if (!job->file || !*job->file)
+    return FALSE;
+  if (split) {
+    wchar_t *space = wcspbrk(job->file, L" \t");
+    if (space && GetFileAttributesW(job->file) == INVALID_FILE_ATTRIBUTES) {
+      *space = 0;
+      params = trim_launch(space + 1);
+    }
+  }
+  if (*params && !(job->params = _wcsdup(params)))
+    return FALSE;
+  if (*dir && !(job->dir = expand_launch(dir)))
+    return FALSE;
+  return *job->file != 0;
+}
+
+static DWORD WINAPI launch_worker(void *data) {
+  LaunchJob *job = data;
+  HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+  SHELLEXECUTEINFOW sei = {.cbSize = sizeof(sei)};
+  sei.fMask = SEE_MASK_FLAG_NO_UI;
+  sei.lpFile = job->file;
+  sei.lpParameters = job->params;
+  sei.lpDirectory = job->dir;
+  sei.nShow = SW_SHOWNORMAL;
+  if (!ShellExecuteExW(&sei))
+    fwprintf(stderr, L"wwm: launch failed (%lu): %ls\n", GetLastError(), job->file);
+  if (SUCCEEDED(hr))
+    CoUninitialize();
+  free_launch(job);
+  return 0;
+}
+
+int wwm_win32_launch(const char *cmd, size_t cmd_len, const char *args,
+                     size_t args_len, const char *dir, size_t dir_len) {
+  wchar_t file[PATH_CAP], params[PATH_CAP], directory[PATH_CAP];
+  if (!cmd_len || !launch_text(cmd, cmd_len, file) ||
+      !launch_text(args, args_len, params) || !launch_text(dir, dir_len, directory))
     return 0;
-  wchar_t line[32768];
-  int len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, cmd, (int)n,
-                                line, 32767);
-  if (!len)
+
+  LaunchJob *job = calloc(1, sizeof(*job));
+  if (!job)
     return 0;
-  line[len] = 0;
-  STARTUPINFOW si = {.cb = sizeof si};
-  PROCESS_INFORMATION pi;
-  if (!CreateProcessW(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
-    return 0;
-  CloseHandle(pi.hThread);
-  CloseHandle(pi.hProcess);
-  return 1;
+  if (resolve_launch(job, file, params, directory)) {
+    HANDLE thread = CreateThread(NULL, 0, launch_worker, job, 0, NULL);
+    if (thread) {
+      CloseHandle(thread);
+      return 1;
+    }
+  }
+  free_launch(job);
+  return 0;
 }
 
 static Event queue[2048];

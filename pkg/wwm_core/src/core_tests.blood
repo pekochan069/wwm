@@ -1046,3 +1046,27 @@ test "unavailable workspace monitor targets leave revision and events unchanged"
         assert s.current == 0 && s.workspaces[0].monitor == 0
     }
 }
+
+test "launch and legacy exec produce launch plans" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let spec = LaunchSpec { command: "code", args: ".", dir: "%USERPROFILE%" }
+    assert s.dispatch_action(.Launch(spec.clone())).launch == .Some(spec)
+    assert s.dispatch_action(.Exec("wt.exe -w 1")).launch == .Some(LaunchSpec {
+        command: "wt.exe -w 1", args: "", dir: ""
+    })
+}
+
+test "launch shortcuts respect mode and pause" {
+    let c = WmConfig.default_config()
+    let stroke = KeyStroke { mods: MOD_ALT, vk: 13 }
+    let spec = LaunchSpec { command: "wt.exe", args: "", dir: "" }
+    c.keybinds.push(KeybindConfig { mode: "work", stroke, action: .Launch(spec.clone()) })
+    let s = WmState.new(c)
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    assert s.on_key_pressed(stroke).launch.is_none()
+    let _ = s.dispatch_action(.EnterMode("work"))
+    assert s.on_key_pressed(stroke).launch == .Some(spec)
+    let _ = s.dispatch_action(.SetPause(true))
+    assert s.on_key_pressed(stroke).launch.is_none()
+}
