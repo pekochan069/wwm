@@ -49,6 +49,24 @@ test "decode the full state wire format and reject non snapshots" {
     assert parse_snapshot("{").is_none()
 }
 
+test "snapshot validates optional empty workspace visibility" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    let json = s.json("state")
+    let field = "\"show_empty_workspaces\":false"
+    for source in [json.clone(), json.replace("$field,", "")] {
+        let parsed = parse_snapshot(source)
+        assert parsed.is_some()
+        let .Some(snapshot) = parsed else { return }
+        assert snapshot.bar_config == .Some(s.config.bar.clone())
+    }
+    assert parse_snapshot(json.replace(field, "\"show_empty_workspaces\":1")).is_none()
+    s.config.bar.show_empty_workspaces = true
+    let parsed = parse_snapshot(s.json("state"))
+    assert parsed.is_some()
+    let .Some(snapshot) = parsed else { return }
+    assert snapshot.bar_config == .Some(s.config.bar.clone())
+}
+
 priv fn sample() -> SystemMetrics {
     SystemMetrics { cpu_pct: 12, mem_pct: 48, battery_pct: .Some(85), battery_charging: true,
         month: 2, day: 9, hour: 7, minute: 5 }
@@ -73,6 +91,30 @@ test "offline bars use fallback work areas and formatted system widgets" {
     assert format_battery(m) == .Some("BAT 85%")
     m.battery_pct = .None
     assert build_monitor_bars(.None, [display(1, 0, 96)], c, m)[0].segments.len() == 4
+}
+
+test "workspace badges hide only inactive unpinned empty workspaces by default" {
+    let snap = BarSnapshot {
+        mode: "default", paused: false, workspace: "A", focus: 0, bar_active: true, bar_config: .None
+        monitors: [display(1, 0, 96)]
+        workspaces: [
+            BarWorkspace { name: "A", monitor: 0, active: true, keep_alive: false, layout: "tree", focus: 0, fullscreen: 0 },
+            BarWorkspace { name: "B", monitor: 0, active: false, keep_alive: false, layout: "tree", focus: 9, fullscreen: 0 },
+            BarWorkspace { name: "C", monitor: 0, active: false, keep_alive: true, layout: "tree", focus: 0, fullscreen: 0 },
+            BarWorkspace { name: "D", monitor: 0, active: false, keep_alive: false, layout: "tree", focus: 0, fullscreen: 0 }
+        ]
+        windows: [BarWindow { id: 9, workspace: "B", exe: "cmd", title: "", floating: false, minimized: false }]
+    }
+    let c = wwm_core.BarConfig.default_config()
+    let items = build_monitor_bars(.Some(snap.clone()), [], c, sample())[0].segments
+    assert items[0].kind == .WorkspaceActive && items[0].text == "A"
+    assert items[1].kind == .WorkspaceOccupied && items[1].text == "B"
+    assert items[2].kind == .WorkspaceEmpty && items[2].text == "C"
+    for item in items { assert item.action != .FocusWorkspace("D") }
+
+    c.show_empty_workspaces = true
+    let all = build_monitor_bars(.Some(move snap), [], c, sample())[0].segments
+    assert all[3].kind == .WorkspaceEmpty && all[3].action == .FocusWorkspace("D")
 }
 
 test "monitor local workspace badges focus titles fullscreen and widget switches" {

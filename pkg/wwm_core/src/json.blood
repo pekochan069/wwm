@@ -88,6 +88,7 @@ pub fn WmState.json(s: WmState, query: str) -> str {
         w.field("border_color", s.config.bar.border_color)
         w.field("urgent_color", s.config.bar.urgent_color)
         w.field("show_workspaces", s.config.bar.show_workspaces)
+        w.field("show_empty_workspaces", s.config.bar.show_empty_workspaces)
         w.field("show_layout", s.config.bar.show_layout)
         w.field("show_mode", s.config.bar.show_mode)
         w.field("show_paused", s.config.bar.show_paused)

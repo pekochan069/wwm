@@ -308,6 +308,7 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
             "[bar].border_color" => c.bar.border_color = color(v, line)?
             "[bar].urgent_color" => c.bar.urgent_color = color(v, line)?
             "[bar].show_workspaces" => c.bar.show_workspaces = boolean(v, line)?
+            "[bar].show_empty_workspaces" => c.bar.show_empty_workspaces = boolean(v, line)?
             "[bar].show_layout" => c.bar.show_layout = boolean(v, line)?
             "[bar].show_mode" => c.bar.show_mode = boolean(v, line)?
             "[bar].show_paused" => c.bar.show_paused = boolean(v, line)?

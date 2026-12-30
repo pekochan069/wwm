@@ -57,6 +57,7 @@ priv fn config(c: std.json.Cursor) -> wwm_core.BarConfig fails { std.json.Bad, I
         border_color: c.field("border_color")?.decode()?
         urgent_color: c.field("urgent_color")?.decode()?
         show_workspaces: c.field("show_workspaces")?.decode()?
+        show_empty_workspaces: c.bool_or("show_empty_workspaces", false)?
         show_layout: c.field("show_layout")?.decode()?
         show_mode: c.field("show_mode")?.decode()?
         show_paused: c.field("show_paused")?.decode()?

@@ -33,6 +33,7 @@ muted_color = "#565F89"
 border_color = "#292E42"
 urgent_color = "#F7768E"
 show_workspaces = true
+show_empty_workspaces = false
 show_layout = true
 show_mode = true
 show_paused = true
