@@ -1157,6 +1157,76 @@ priv fn dual_state() -> WmState {
     s
 }
 
+test "pulling an empty workspace preserves a disconnected replacement home" {
+    let c = WmConfig.default_config()
+    c.workspaces[8].bind_monitor = .Some(2)
+    let s = WmState.new(move c)
+    let screens: Vec<MonitorInfo> = [monitor(1, 0, 96), monitor(2, 1600, 96), monitor(3, 3200, 96)]
+    let _ = s.on_monitors_changed(screens)
+    let _ = s.on_window_shown(WindowInfo.default_normal(9, "A", "app", 3))
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
+    let _ = s.on_monitors_changed(screens.slice(0, 2))
+    assert s.current == 1 && s.workspaces[0].active && !s.workspaces[8].active
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    assert s.workspaces[8].active && s.workspaces[8].monitor == 0
+    assert s.workspaces[8].home == "display3"
+    assert s.workspaces[8].resume_active
+    let p = s.on_monitors_changed(screens)
+    assert s.workspaces[8].active && s.workspaces[8].monitor == 2
+    assert p.placements[0].visible && p.placements[0].visible_rect.x >= 3200
+}
+
+test "unavailable pin stays visible on refresh and reload" {
+    let c = WmConfig.default_config()
+    c.workspaces[8].bind_monitor = .Some(2)
+    let s = WmState.new(move c)
+    let screens: Vec<MonitorInfo> = [monitor(1, 0, 96)]
+    let _ = s.on_monitors_changed(screens)
+    let _ = s.dispatch_action(.FocusWorkspace("9"))
+    assert s.on_window_shown(WindowInfo.default_normal(9, "A", "app", 1)).placements[0].visible
+    assert s.current == 8 && s.workspaces[8].home.is_empty()
+    let refreshed = s.on_monitors_changed(screens)
+    assert s.workspaces[s.current].active
+    assert s.current == 8 && refreshed.placements[0].visible
+    let reloaded = s.reload(s.config.clone())
+    assert s.current == 8 && s.workspaces[s.current].active
+    assert reloaded.placements[0].window_id == 9 && reloaded.placements[0].visible
+}
+
+test "unavailable pin stays active when focus is on another monitor" {
+    let c = WmConfig.default_config()
+    c.workspaces[8].bind_monitor = .Some(2)
+    let s = WmState.new(move c)
+    let screens: Vec<MonitorInfo> = [monitor(1, 0, 96), monitor(2, 1600, 96)]
+    let _ = s.on_monitors_changed(screens)
+    let _ = s.dispatch_action(.FocusWorkspace("9"))
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
+    assert s.current == 1 && s.workspaces[8].active
+    let _ = s.on_monitors_changed(screens)
+    assert s.workspaces[8].active
+    assert s.current == 1 && s.workspaces[1].active
+}
+
+test "empty pull reuses a remote empty workspace before generating a display workspace" {
+    for count in 2..=3 {
+        let c = WmConfig.default_config()
+        c.workspaces = c.workspaces.slice(0, count)
+        let s = WmState.new(move c)
+        let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+        let _ = s.dispatch_action(.FocusMonitor(.Right))
+        if count == 3 {
+            let _ = s.dispatch_action(.FocusWorkspace("3"))
+            let _ = s.dispatch_action(.FocusWorkspace("2"))
+            assert !s.workspaces[2].active && s.workspaces[2].home == "display2"
+        }
+        let _ = s.dispatch_action(.FocusWorkspace("1"))
+        assert s.current == 0 && s.workspaces[0].active && s.workspaces[0].monitor == 1
+        assert s.workspaces.len() == 3 && !s.workspaces[1].active
+        assert s.workspaces[2].name == (if count == 3 { "3" } else { "display-1" })
+        assert s.workspaces[2].active && s.workspaces[2].monitor == 0 && s.workspaces[2].home == "display1"
+    }
+}
+
 test "move and follow from two keeps eight on the submonitor" {
     let s = dual_state()
     let _ = s.dispatch_action(.FocusMonitor(.Right))
@@ -1254,13 +1324,12 @@ test "corner changes publish once and respect window overrides" {
     let _ = s.on_window_shown(WindowInfo.default_normal(2, "B", "edit.exe", 1))
     let _ = s.drain_events()
     let rev = s.revision
-    let _ = s.dispatch_action(.ToggleCorner)
+    let p = s.dispatch_action(.ToggleCorner)
     let _ = s.dispatch_action(.SetCorner(.Square))
     assert s.revision == rev + 1 && s.config.corner_preference == .Square
     let events = s.drain_events()
     assert events.len() == 1
     assert events[0].json() == "{\"event\":\"CornerChanged\",\"corner\":\"square\"}"
-    let p = s.plan()
     assert p.placements[0].corner == .Square && p.placements[1].corner == .RoundSmall
     let _ = s.dispatch_action(.SetPause(true))
     let _ = s.dispatch_action(.ToggleCorner)

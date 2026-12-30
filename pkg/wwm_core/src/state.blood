@@ -130,8 +130,7 @@ priv fn WmState.primary_monitor_index(s: WmState) -> u64 {
     0
 }
 
-priv fn WmState.startup_monitor_order(s: WmState) -> Vec<u64> {
-    let primary = s.primary_monitor_index()
+priv fn WmState.startup_monitor_order(s: WmState, primary: u64) -> Vec<u64> {
     let order: Vec<u64> = [primary]
     for m in 0..s.monitors.len() {
         if m != primary { order.push(m) }
@@ -185,13 +184,13 @@ pub fn WmState.on_monitors_changed(mut s: WmState, monitors: Vec<MonitorInfo>) -
             if s.monitors[m].name == ws.home { ws.monitor = m; break }
         }
     }
-    for m in s.startup_monitor_order() {
+    for m in s.startup_monitor_order(primary) {
         let chosen = s.workspaces.len()
         for i in 0..s.workspaces.len() {
             let ws = s.workspaces[i]
-            if ws.home.is_empty() || ws.monitor != m { continue }
-            if chosen == s.workspaces.len() { chosen = i }
+            if ws.monitor != m { continue }
             if !previous.is_empty() && ws.active { chosen = i; break }
+            if chosen == s.workspaces.len() && !ws.home.is_empty() { chosen = i }
         }
         for i in 0..s.workspaces.len() {
             if s.workspaces[i].resume_active && s.workspaces[i].home == s.monitors[m].name {
@@ -199,7 +198,7 @@ pub fn WmState.on_monitors_changed(mut s: WmState, monitors: Vec<MonitorInfo>) -
                 s.workspaces[i].resume_active = false
             }
         }
-        if !previous.is_empty() && s.workspaces[s.current].monitor == m && !s.workspaces[s.current].home.is_empty() {
+        if !previous.is_empty() && s.workspaces[s.current].monitor == m {
             chosen = s.current
         }
         if chosen == s.workspaces.len() {
@@ -258,6 +257,13 @@ priv fn WmState.replacement(s: WmState, m: u64, allow_remote: bool) -> u64 {
     remote
 }
 
+priv fn WmState.activate_replacement(mut s: WmState, replacement: u64, m: u64) {
+    if s.workspaces[replacement].monitor != m || s.workspaces[replacement].home.is_empty() {
+        s.assign_home(replacement, m)
+    }
+    s.activate(replacement)
+}
+
 priv fn WmState.resolve_workspace(mut s: WmState, name: str, m: u64) -> u64 {
     let dest = s.ensure(name)
     let ws = s.workspaces[dest]
@@ -267,8 +273,7 @@ priv fn WmState.resolve_workspace(mut s: WmState, name: str, m: u64) -> u64 {
         let other = ws.monitor
         let replacement = s.replacement(other, true)
         if replacement == s.workspaces.len() { replacement = s.display_workspace(other) }
-        else { s.assign_home(replacement, other) }
-        s.activate(replacement)
+        s.activate_replacement(replacement, other)
         if s.current == dest { s.current = replacement }
     }
     s.assign_home(dest, m)
@@ -617,8 +622,7 @@ priv fn WmState.move_workspace_to_monitor(mut s: WmState, target: MonitorTarget)
     if replacement == s.workspaces.len() {
         s.assign_home(other, m)
     } else {
-        if s.workspaces[replacement].home.is_empty() { s.assign_home(replacement, m) }
-        s.activate(replacement)
+        s.activate_replacement(replacement, m)
     }
     s.assign_home(j, dest)
     s.revision += 1
