@@ -24,7 +24,7 @@ Use `--init-config [PATH]` to write the starter file. It defaults to `wwm.toml` 
 
 Test live management on a disposable desktop first. Running `wwm.exe` validates the config, starts one background instance per Windows session and waits up to five seconds for startup. Use `--foreground` or `-f` to keep console diagnostics and Ctrl+C available.
 
-Right-click the tray icon to toggle Animations, Square Corners or Start with Windows. You can also pause tiling, reload config, reconcile windows or quit. Hover for the workspace and layout. Double-click to pause or resume. While paused, the icon turns amber and only resume, toggle-pause and quit bindings are intercepted. Resuming rescans windows.
+Right-click the tray icon to toggle Animations, Square Corners, Cursor Follows Focus or Start with Windows. You can also pause tiling, reload config, reconcile windows or quit. Hover for the workspace and layout. Double-click to pause or resume. While paused, the icon turns amber and only resume, toggle-pause and quit bindings are intercepted. Resuming rescans windows.
 
 ```powershell
 .\wwm.exe --autostart status
@@ -131,6 +131,12 @@ border_glide = false
 ```
 
 Other curves are `linear`, `ease_out_quint` and `ease_out_expo`. Use `wwmctl pause`, `wwmctl resume` or `wwmctl animation on|off|toggle` for runtime changes.
+
+## Cursor follows focus
+
+Set `cursor_follows_focus = true` in `[general]` to move the pointer to the center of the visible window frame when wwm changes focus or moves the focused workspace to another monitor. This is off by default.
+
+Use `cursor-follows-focus on|off|toggle` or `toggle-cursor-follows-focus` in a keybind or IPC dispatch. Run `wwmctl cursor-follows-focus on|off|toggle` to change the setting at runtime. Read `cursor_follows_focus` with `wwmctl query state` or subscribe to `CursorFollowsFocusChanged` events.
 
 ## Window corners
 

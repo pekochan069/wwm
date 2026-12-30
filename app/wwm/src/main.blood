@@ -60,7 +60,8 @@ priv fn Desktop.sync_tray(d: Desktop) needs { wwm_win32.Win32 } {
         tip = "wwm - WS ${ws.name} [${ws.layout.name()}]"
     }
     if !enabled { tip.push(" (anim off)") }
-    wwm_win32.Win32.tray_update(d.state.paused, enabled, d.state.config.corner_preference == .Square, d.autostart, tip)
+    wwm_win32.Win32.tray_update(d.state.paused, enabled, d.state.config.corner_preference == .Square,
+        d.state.config.cursor_follows_focus, d.autostart, tip)
 }
 
 priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.Win32, std.sys.Clock, std.sys.Stdio } {
@@ -107,7 +108,10 @@ priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.W
     d.targets = p.placements.clone()
     d.border = p.border
     d.frame(now)
-    if p.focus_window is .Some(id) { wwm_win32.Win32.focus(id, d.state.config.cursor_follows_focus) }
+    if p.focus_window is .Some(id) {
+        wwm_win32.Win32.focus(id, d.state.config.cursor_follows_focus)
+        d.hover = id
+    }
     d.sync_tray()
 }
 
@@ -155,10 +159,11 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
     let id = e.id
     if e.kind == 14 {
         match e.vk {
-            1 | 2 | 7 => {
+            1 | 2 | 7 | 8 => {
                 let action: wwm_core.Action = match e.vk {
                     1 => .TogglePause
                     2 => .ToggleAnimation
+                    8 => .ToggleCursorFollowsFocus
                     _ => .ToggleCorner
                 }
                 let p = d.state.dispatch_action(action)
