@@ -149,7 +149,9 @@ priv fn MonitorBar.desktop(mut bar: MonitorBar, s: BarSnapshot, monitor: u64, c:
     for ws in s.workspaces {
         if ws.monitor != monitor { continue }
         if c.show_workspaces {
-            bar.add(.Left, workspace_kind(ws, s.windows), ws.name.clone(), .FocusWorkspace(ws.name.clone()))
+            let kind = workspace_kind(ws, s.windows)
+            if kind == .WorkspaceEmpty && !ws.keep_alive && !c.show_empty_workspaces { continue }
+            bar.add(.Left, kind, ws.name.clone(), .FocusWorkspace(ws.name.clone()))
         }
     }
     for ws in s.workspaces {

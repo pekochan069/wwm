@@ -807,6 +807,13 @@ test "bar contract ignores its own windows" {
     assert !classify_window(info, []).manage
 }
 
+test "state publishes empty workspace visibility" {
+    let s = WmState.new(WmConfig.default_config())
+    assert s.json("state").contains("\"show_empty_workspaces\":false")
+    s.config.bar.show_empty_workspaces = true
+    assert s.json("state").contains("\"show_empty_workspaces\":true")
+}
+
 test "bar contract state exposes appearance and widgets" {
     let s = WmState.new(WmConfig.default_config())
     let json = s.json("state")

@@ -42,6 +42,8 @@ Quit from the tray, press Alt+Shift+E or use `wwmctl dispatch quit`. Normal shut
 | --- | --- |
 | Alt + H/J/K/L or arrows | Focus left/down/up/right |
 | Alt + Shift + H/J/K/L | Swap tiles |
+| Alt + Shift + Arrows | Move the active workspace to the adjacent monitor |
+| Alt + Shift + M | Move the active workspace to the next monitor |
 | Alt + Shift + X | Swap left and right groups at the nearest horizontal tree split |
 | Alt + Shift + Y | Swap top and bottom groups at the nearest vertical tree split |
 | Alt + 1–9 | Select workspace |
@@ -60,6 +62,10 @@ Quit from the tray, press Alt+Shift+E or use `wwmctl dispatch quit`. Normal shut
 Monitor indices start at zero from the left. Gaps and padding use 96-DPI logical pixels. Configured workspace slots remain addressable when empty. Leaving an empty workspace resets layout overrides unless `keep_alive` is true.
 
 The parser supports the tables and one-line scalar assignments in the example file. Each explicitly defined array of tables replaces its built-in list. Invalid edits leave the previous configuration active. Restart for port changes.
+
+Use `move-workspace-monitor <left|right|up|down|next|prev|INDEX>` in a keybind or run `wwmctl dispatch move-workspace-monitor next`. Directions also accept `h`, `l`, `k` and `j` for left, right, up and down. `next` and `prev` wrap around. Numeric indices run from 0 to 63.
+
+Focus follows the workspace and its windows. The destination's previous workspace stays there, inactive. The original monitor activates a remaining workspace, preferring one with windows. If none remain, the monitors swap active workspaces. An invalid target or the current monitor leaves everything in place.
 
 ## App shortcuts
 
@@ -87,6 +93,8 @@ Add a block to `wwm.toml` for each shortcut. Set `mode` to restrict a shortcut t
 ```
 
 ## Status bar
+
+By default, `wwmbar` shows the active workspace and any workspace with windows on each monitor. To keep an empty inactive workspace visible, set `keep_alive = true` in its `[[workspace]]` entry. To show all workspace badges, set `show_empty_workspaces = true` in `[bar]`. Setting `show_workspaces = false` hides all badges.
 
 Keep `wwmbar.exe` beside `wwm.exe`. By default, wwm starts a native bar on each monitor and stops it on exit. Edit `[bar]` in `wwm.toml` to change the position (`"top"` or `"bottom"`), height, font, colors and individual widgets. wwm reloads changes automatically. Set `enabled = false` to stop the managed bar.
 

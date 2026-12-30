@@ -119,9 +119,22 @@ test "animation and pause actions" {
     assert parse_action("animation maybe").is_none()
 }
 
+test "empty workspace visibility accepts only booleans" {
+    let enabled = try {
+        parse("[bar]\nshow_empty_workspaces = true")?.bar.show_empty_workspaces
+    } catch { ConfigError { .. } => false }
+    assert enabled
+    let n = try {
+        let _ = parse("[bar]\n# comment\nshow_empty_workspaces = 1")?
+        0
+    } catch { ConfigError { line, .. } => line }
+    assert n == 3
+}
+
 test "bar contract default settings are explicit and match core" {
     let text = default_toml()
     assert text.contains("[bar]\n")
+    assert text.contains("show_empty_workspaces = false\n")
     assert parse(text)?.bar == wwm_core.BarConfig.default_config()
 }
 
