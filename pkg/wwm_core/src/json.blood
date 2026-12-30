@@ -39,6 +39,10 @@ pub fn WmEvent.json(e: WmEvent) -> str {
             w.field_str("event", "PausedChanged")
             w.field_bool("paused", paused)
         }
+        .CornerChanged { corner } => {
+            w.field_str("event", "CornerChanged")
+            w.field_str("corner", corner.name())
+        }
         .AnimationChanged { enabled } => {
             w.field_str("event", "AnimationChanged")
             w.field_bool("enabled", enabled)
@@ -101,6 +105,7 @@ pub fn WmState.json(s: WmState, query: str) -> str {
         w.end_object()
         w.field_str("mode", s.mode)
         w.field_bool("paused", s.paused)
+        w.field_str("corner_preference", s.config.corner_preference.name())
         w.field_bool("animation_enabled", s.config.animation.enabled)
         w.field_str("workspace", s.workspaces[s.current].name)
         w.field_u64("focus", s.workspaces[s.current].focus())

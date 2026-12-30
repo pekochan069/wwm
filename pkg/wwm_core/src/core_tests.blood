@@ -123,6 +123,7 @@ test "workspace survives device loss, minimize and restore" {
     assert s.on_monitors_changed(both).placements[0].visible_rect.x == -1588
     assert s.on_window_minimized(7).placements.is_empty()
     assert s.on_window_restored(a).placements.len() == 1
+    let _ = s.on_window_focused(7)
     let _ = s.dispatch_action(.ToggleFloating)
     assert s.windows[0].floating
     assert s.dispatch_action(.ToggleFullscreen).placements[0].visible_rect.w == 1600
@@ -182,7 +183,9 @@ test "crowded columns retain positive rectangles on narrow screens" {
 }
 
 test "monitor reattachment restores active workspace and focused window history" {
-    let s = WmState.new(WmConfig.default_config())
+    let c = WmConfig.default_config()
+    c.workspaces[1].bind_monitor = .Some(0)
+    let s = WmState.new(move c)
     let both: Vec<MonitorInfo> = [monitor(1, -1600, 120), monitor(2, 0, 96)]
     let _ = s.on_monitors_changed(both)
     let _ = s.dispatch_action(.FocusWorkspace("8"))
@@ -946,16 +949,16 @@ test "cycle layout on another monitor preserves current workspace and focus" {
     let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
     let _ = s.on_window_shown(WindowInfo.default_normal(7, "one", "app", 1))
     assert s.current == 0 && s.workspaces[0].name == "1"
-    assert s.workspaces[5].name == "6" && s.workspaces[5].monitor == 1
+    assert s.workspaces[1].name == "2" && s.workspaces[1].monitor == 1
     let first = s.workspaces[0].layout
-    let next = s.workspaces[5].layout.next()
+    let next = s.workspaces[1].layout.next()
     let _ = s.drain_events()
     let before = s.revision
-    let plan = s.dispatch_action(.CycleLayoutWorkspace("6"))
-    assert s.workspaces[5].layout == next
+    let plan = s.dispatch_action(.CycleLayoutWorkspace("2"))
+    assert s.workspaces[1].layout == next
     assert s.current == 0 && s.workspaces[0].layout == first && plan.focus_window.is_none()
     assert s.revision == before + 1
-    assert s.drain_events() == [.LayoutChanged { workspace: "6", layout: next }]
+    assert s.drain_events() == [.LayoutChanged { workspace: "2", layout: next }]
 }
 
 test "refocusing current workspace publishes transient layout reset" {
@@ -992,6 +995,7 @@ test "workspace push keeps the destination workspace and prefers an occupied rep
     let _ = s.dispatch_action(.ToggleFloating)
     let _ = s.dispatch_action(.FocusWorkspace("3"))
     let _ = s.on_window_shown(WindowInfo.default_normal(3, "C", "app", 1))
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
     let _ = s.dispatch_action(.FocusWorkspace("6"))
     let _ = s.on_window_shown(WindowInfo.default_normal(4, "D", "app", 2))
     let _ = s.dispatch_action(.FocusWorkspace("1"))
@@ -1021,6 +1025,8 @@ test "workspace push keeps the destination workspace and prefers an occupied rep
 }
 
 priv fn disconnected_ninth_workspace(move c: WmConfig) -> WmState {
+    for i in 0..5 { c.workspaces[i].bind_monitor = .Some(0) }
+    c.workspaces[5].bind_monitor = .Some(1)
     c.workspaces[8].bind_monitor = .Some(2)
     let s = WmState.new(move c)
     let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96), monitor(3, 3200, 96)])
@@ -1031,7 +1037,9 @@ priv fn disconnected_ninth_workspace(move c: WmConfig) -> WmState {
 }
 
 test "reload after disconnect and push preserves the destination window" {
-    let s = disconnected_ninth_workspace(WmConfig.default_config())
+    let c = WmConfig.default_config()
+    for i in 6..8 { c.workspaces[i].bind_monitor = .Some(1) }
+    let s = disconnected_ninth_workspace(move c)
     let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Next))
     assert s.workspaces[8].monitor == 1 && s.workspaces[8].active
     let _ = s.dispatch_action(.FocusWorkspace("6"))
@@ -1079,11 +1087,11 @@ test "workspace monitor cycles wrap and indices select a specific display" {
     let s = two_panes()
     let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96), monitor(3, 3200, 96)])
     let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Prev))
-    assert s.workspaces[0].monitor == 2 && s.workspaces[1].active
+    assert s.workspaces[0].monitor == 2 && s.workspaces[3].active && s.workspaces[3].home == "display1"
     let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Next))
-    assert s.workspaces[0].monitor == 0 && !s.workspaces[1].active
+    assert s.workspaces[0].monitor == 0 && !s.workspaces[3].active
     let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Index(1)))
-    assert s.workspaces[0].monitor == 1 && s.workspaces[1].active
+    assert s.workspaces[0].monitor == 1 && s.workspaces[3].active
 }
 
 test "unavailable workspace monitor targets leave revision and events unchanged" {
@@ -1126,4 +1134,139 @@ test "launch shortcuts respect mode and pause" {
     assert s.on_key_pressed(stroke).launch == .Some(spec)
     let _ = s.dispatch_action(.SetPause(true))
     assert s.on_key_pressed(stroke).launch.is_none()
+}
+
+test "primary starts first while monitor indices stay spatial" {
+    for count in 2..=3 {
+        let s = WmState.new(WmConfig.default_config())
+        let screens: Vec<MonitorInfo> = [monitor(2, 0, 96), monitor(1, -1600, 96)]
+        if count == 3 { screens.push(monitor(3, 1600, 96)) }
+        let _ = s.on_monitors_changed(screens)
+        assert s.monitors[0].id == 1 && s.monitors[1].id == 2
+        assert s.current == 0 && s.workspaces[0].active && s.workspaces[0].monitor == 1
+        assert s.workspaces[1].active && s.workspaces[1].monitor == 0
+        if count == 3 { assert s.monitors[2].id == 3 && s.workspaces[2].active && s.workspaces[2].monitor == 2 }
+        for i in count..9 { assert !s.workspaces[i].active && s.workspaces[i].home.is_empty() }
+        for ws in s.config.workspaces { assert ws.bind_monitor.is_none() }
+    }
+}
+
+priv fn dual_state() -> WmState {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    s
+}
+
+test "move and follow from two keeps eight on the submonitor" {
+    let s = dual_state()
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
+    let _ = s.on_window_shown(WindowInfo.default_normal(17, "A", "app", 2))
+    assert s.current == 1 && s.windows[0].ws == 1
+    let p = s.dispatch_action(.MoveAndFollowWorkspace("8"))
+    assert s.current == 7 && s.windows[0].ws == 7 && s.workspaces[7].focus() == 17
+    assert s.workspaces[7].monitor == 1 && s.workspaces[7].home == "display2"
+    assert p.placements[0].visible && p.placements[0].visible_rect.x >= 1600
+}
+
+test "pulling emptied eight restores the primary occupied workspace" {
+    for active in [false, true] {
+        for follow in [false, true] {
+            let s = dual_state()
+            let _ = s.dispatch_action(.FocusWorkspace("4"))
+            let _ = s.on_window_shown(WindowInfo.default_normal(10, "main", "app", 1))
+            let _ = s.dispatch_action(.FocusWorkspace("8"))
+            let _ = s.on_window_shown(WindowInfo.default_normal(11, "moved", "app", 1))
+            let _ = s.on_window_shown(WindowInfo.default_normal(12, "sub", "app", 2))
+            let _ = s.dispatch_action(.MoveToWorkspace("2"))
+            if !active { let _ = s.dispatch_action(.FocusWorkspace("4")) }
+            let _ = s.dispatch_action(.FocusMonitor(.Right))
+            assert s.current == 1 && s.windows[1].ws == 1 && s.workspaces[7].active == active
+            if follow { let _ = s.dispatch_action(.MoveAndFollowWorkspace("8")) }
+            else { let _ = s.dispatch_action(.FocusWorkspace("8")) }
+            assert s.current == 7 && s.workspaces[7].monitor == 1 && s.workspaces[7].active
+            assert s.workspaces[3].active && s.workspaces[3].monitor == 0 && !s.workspaces[0].active
+            assert s.workspaces[7].focus() == (if follow { 11 } else { 0 })
+        }
+    }
+}
+
+test "move without follow pulls only with a focused window" {
+    let s = dual_state()
+    let _ = s.dispatch_action(.FocusWorkspace("8"))
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
+    let rev = s.revision
+    let _ = s.dispatch_action(.MoveToWorkspace("8"))
+    assert s.revision == rev && s.workspaces[7].active && s.workspaces[7].monitor == 0
+    let _ = s.on_window_shown(WindowInfo.default_normal(18, "A", "app", 2))
+    let _ = s.dispatch_action(.MoveToWorkspace("8"))
+    assert s.windows[0].ws == 7 && s.workspaces[7].monitor == 1
+    assert s.current == 1 && !s.workspaces[7].active && s.workspaces[0].active
+}
+
+test "pinned and occupied eight stay on main across unpinning" {
+    let s = dual_state()
+    let c = s.config.clone()
+    c.workspaces[7].bind_monitor = .Some(0)
+    c.workspaces[8].bind_monitor = .Some(0)
+    let _ = s.reload(move c)
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
+    let _ = s.dispatch_action(.FocusWorkspace("8"))
+    assert s.current == 7 && s.workspaces[7].monitor == 0
+    let _ = s.on_window_shown(WindowInfo.default_normal(19, "A", "app", 1))
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    let _ = s.reload(WmConfig.default_config())
+    assert s.workspaces[7].home == "display1" && s.workspaces[8].home.is_empty()
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
+    let _ = s.dispatch_action(.FocusWorkspace("8"))
+    assert s.current == 7 && s.workspaces[7].monitor == 0
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
+    let _ = s.on_window_shown(WindowInfo.default_normal(20, "B", "app", 2))
+    let _ = s.dispatch_action(.MoveAndFollowWorkspace("8"))
+    assert s.windows[1].ws == 7 && s.workspaces[7].monitor == 0 && s.workspaces[7].focus() == 20
+}
+
+test "rule targets pull empty workspaces to the opening monitor" {
+    let s = dual_state()
+    let c = s.config.clone()
+    let r = WindowRule.empty("editor")
+    r.exe = .Some("edit.exe")
+    r.workspace = .Some("1")
+    c.rules.push(r)
+    let _ = s.reload(move c)
+    let _ = s.on_window_shown(WindowInfo.default_normal(21, "editor", "edit.exe", 2))
+    assert s.windows[0].ws == 0 && s.workspaces[0].monitor == 1
+    assert s.workspaces[2].active && s.workspaces[2].home == "display1"
+    assert s.current == 2 && s.workspaces[1].active
+}
+
+test "corner changes publish once and respect window overrides" {
+    let c = WmConfig.default_config()
+    let r = WindowRule.empty("editor")
+    r.exe = .Some("edit.exe")
+    r.corner = .Some(.RoundSmall)
+    c.rules.push(r)
+    let s = WmState.new(move c)
+    assert s.json("state").contains("\"corner_preference\":\"round\"")
+    let _ = s.dispatch_action(.SetCorner(.Default))
+    assert s.json("state").contains("\"corner_preference\":\"default\"")
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "app", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(2, "B", "edit.exe", 1))
+    let _ = s.drain_events()
+    let rev = s.revision
+    let _ = s.dispatch_action(.ToggleCorner)
+    let _ = s.dispatch_action(.SetCorner(.Square))
+    assert s.revision == rev + 1 && s.config.corner_preference == .Square
+    let events = s.drain_events()
+    assert events.len() == 1
+    assert events[0].json() == "{\"event\":\"CornerChanged\",\"corner\":\"square\"}"
+    let p = s.plan()
+    assert p.placements[0].corner == .Square && p.placements[1].corner == .RoundSmall
+    let _ = s.dispatch_action(.SetPause(true))
+    let _ = s.dispatch_action(.ToggleCorner)
+    assert s.paused && s.config.corner_preference == .Round
+    let _ = s.dispatch_action(.SetCorner(.RoundSmall))
+    assert s.json("state").contains("\"corner_preference\":\"round_small\"")
+    let _ = s.dispatch_action(.ToggleCorner)
+    assert s.config.corner_preference == .Square
 }

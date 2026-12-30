@@ -3,7 +3,7 @@ namespace wwm_core
 pub struct Workspace {
     pub name: str
     pub home: str
-    pub bind_monitor: u64
+    pub bind_monitor: Option<u64>
     pub monitor: u64
     pub keep_alive: bool
     pub active: bool
@@ -43,13 +43,12 @@ pub fn WmState.new(move config: WmConfig) -> WmState {
     s
 }
 
-priv fn WmState.ensure(mut s: WmState, name: str, monitor: u64) -> u64 {
+priv fn WmState.ensure(mut s: WmState, name: str) -> u64 {
     for i in 0..s.workspaces.len() {
         if s.workspaces[i].name == name { return i }
     }
-    let home = if monitor < s.monitors.len() { s.monitors[monitor].name.clone() } else { "" }
     s.workspaces.push(Workspace {
-        name: name.clone(), home, bind_monitor: monitor, monitor, keep_alive: false, active: false, resume_active: false,
+        name: name.clone(), home: "", bind_monitor: .None, monitor: 0, keep_alive: false, active: false, resume_active: false,
         layout: s.config.default_layout, master_ratio: s.config.master_ratio_permille, tree: Tree.new(), floating: [], fullscreen: 0, history: []
     })
     s.workspaces.len() - 1
@@ -59,17 +58,21 @@ priv fn WmState.configure(mut s: WmState) -> bool {
     let layout_changed = false
     for i in 0..s.config.workspaces.len() {
         let c = s.config.workspaces[i].clone()
-        let m = if c.bind_monitor is .Some(b) { b.to_u64() } else { 0 }
-        let j = s.ensure(c.name, m)
+        let m: Option<u64> = if c.bind_monitor is .Some(b) { .Some(b.to_u64()) } else { .None }
+        let j = s.ensure(c.name)
         s.workspaces[j].keep_alive = c.keep_alive
-        if s.workspaces[j].bind_monitor != m { s.workspaces[j].home = "" }
+        if s.workspaces[j].bind_monitor != m {
+            if m.is_some() || (!s.workspaces[j].active && !s.occupied(j)) {
+                s.workspaces[j].home = ""
+            }
+        }
         s.workspaces[j].bind_monitor = m
         if c.layout is .Some(k) {
             if s.workspaces[j].layout != k { layout_changed = true }
             s.workspaces[j].layout = k
         }
     }
-    if s.workspaces.is_empty() { let _ = s.ensure("1", 0) }
+    if s.workspaces.is_empty() { let _ = s.ensure("1") }
     layout_changed
 }
 
@@ -120,6 +123,36 @@ priv fn before_monitor(a: MonitorInfo, b: MonitorInfo) -> bool {
     a.id < b.id
 }
 
+priv fn WmState.primary_monitor_index(s: WmState) -> u64 {
+    for m in 0..s.monitors.len() {
+        if s.monitors[m].is_primary { return m }
+    }
+    0
+}
+
+priv fn WmState.startup_monitor_order(s: WmState) -> Vec<u64> {
+    let primary = s.primary_monitor_index()
+    let order: Vec<u64> = [primary]
+    for m in 0..s.monitors.len() {
+        if m != primary { order.push(m) }
+    }
+    order
+}
+
+priv fn WmState.assign_home(mut s: WmState, i: u64, m: u64) {
+    s.workspaces[i].monitor = m
+    s.workspaces[i].home = s.monitors[m].name.clone()
+    s.workspaces[i].resume_active = false
+}
+
+priv fn WmState.display_workspace(mut s: WmState, m: u64) -> u64 {
+    let name = "display-${m+1}"
+    while s.workspaces_has(name) { name.push("-") }
+    let i = s.ensure(name)
+    s.assign_home(i, m)
+    i
+}
+
 pub fn WmState.on_monitors_changed(mut s: WmState, monitors: Vec<MonitorInfo>) -> ApplyPlan {
     if monitors.is_empty() { return ApplyPlan.empty() }
     for ws in mut s.workspaces {
@@ -139,37 +172,50 @@ pub fn WmState.on_monitors_changed(mut s: WmState, monitors: Vec<MonitorInfo>) -
         }
     }
     if previous != s.monitors { s.revision += 1 }
+    let primary = s.primary_monitor_index()
     for ws in mut s.workspaces {
-        let bound = ws.bind_monitor
-        if ws.home.is_empty() && bound < s.monitors.len() {
-            ws.home = s.monitors[bound].name.clone()
+        if ws.bind_monitor is .Some(bound) {
+            if ws.home.is_empty() && bound < s.monitors.len() {
+                ws.home = s.monitors[bound].name.clone()
+            }
         }
-        ws.monitor = 0
+        ws.monitor = primary
+        if ws.home.is_empty() { continue }
         for m in 0..s.monitors.len() {
             if s.monitors[m].name == ws.home { ws.monitor = m; break }
         }
     }
-    for m in 0..s.monitors.len() {
-        let chosen = s.active(m)
+    for m in s.startup_monitor_order() {
+        let chosen = s.workspaces.len()
+        for i in 0..s.workspaces.len() {
+            let ws = s.workspaces[i]
+            if ws.home.is_empty() || ws.monitor != m { continue }
+            if chosen == s.workspaces.len() { chosen = i }
+            if !previous.is_empty() && ws.active { chosen = i; break }
+        }
         for i in 0..s.workspaces.len() {
             if s.workspaces[i].resume_active && s.workspaces[i].home == s.monitors[m].name {
                 chosen = i
                 s.workspaces[i].resume_active = false
             }
         }
-        if s.workspaces[s.current].monitor == m { chosen = s.current }
+        if !previous.is_empty() && s.workspaces[s.current].monitor == m && !s.workspaces[s.current].home.is_empty() {
+            chosen = s.current
+        }
         if chosen == s.workspaces.len() {
             for i in 0..s.workspaces.len() {
-                if s.workspaces[i].monitor == m { chosen = i; break }
+                let ws = s.workspaces[i]
+                if ws.bind_monitor.is_none() && ws.home.is_empty() && !ws.active {
+                    chosen = i
+                    s.assign_home(i, m)
+                    break
+                }
             }
         }
-        if chosen == s.workspaces.len() {
-            let name = "display-${m+1}"
-            while s.workspaces_has(name) { name.push("-") }
-            chosen = s.ensure(name, m)
-        }
+        if chosen == s.workspaces.len() { chosen = s.display_workspace(m) }
         s.activate(chosen)
     }
+    if previous.is_empty() { s.current = s.active(primary) }
     s.events.push(.MonitorsChanged { count: s.monitors.len() })
     s.plan()
 }
@@ -189,6 +235,45 @@ priv fn WmState.activate(mut s: WmState, j: u64) {
 priv fn WmState.occupied(s: WmState, i: u64) -> bool {
     for w in s.windows { if w.ws == i { return true } }
     false
+}
+
+priv fn WmState.replacement(s: WmState, m: u64, allow_remote: bool) -> u64 {
+    let none = s.workspaces.len()
+    let local = none
+    let unassigned = none
+    let remote = none
+    for i in 0..none {
+        let ws = s.workspaces[i]
+        if ws.active { continue }
+        if ws.monitor == m && !ws.home.is_empty() {
+            if s.occupied(i) { return i }
+            if local == none { local = i }
+        } else if ws.bind_monitor.is_none() && !s.occupied(i) {
+            if ws.home.is_empty() && unassigned == none { unassigned = i }
+            if allow_remote && remote == none { remote = i }
+        }
+    }
+    if local != none { return local }
+    if unassigned != none { return unassigned }
+    remote
+}
+
+priv fn WmState.resolve_workspace(mut s: WmState, name: str, m: u64) -> u64 {
+    let dest = s.ensure(name)
+    let ws = s.workspaces[dest]
+    if ws.monitor == m && ws.home == s.monitors[m].name { return dest }
+    if ws.bind_monitor.is_some() || s.occupied(dest) { return dest }
+    if ws.active && ws.monitor != m {
+        let other = ws.monitor
+        let replacement = s.replacement(other, true)
+        if replacement == s.workspaces.len() { replacement = s.display_workspace(other) }
+        else { s.assign_home(replacement, other) }
+        s.activate(replacement)
+        if s.current == dest { s.current = replacement }
+    }
+    s.assign_home(dest, m)
+    s.revision += 1
+    dest
 }
 
 priv fn WmState.select(mut s: WmState, j: u64) {
@@ -257,7 +342,7 @@ pub fn WmState.on_window_shown(mut s: WmState, info: WindowInfo) -> ApplyPlan {
     }
     if decision.target_workspace is .Some(name) {
         let m = s.workspaces[j].monitor
-        j = s.ensure(name, m)
+        j = s.resolve_workspace(name, m)
     }
     let area = s.monitors[s.workspaces[j].monitor].work_area
     let saved = info.rect
@@ -528,21 +613,14 @@ priv fn WmState.move_workspace_to_monitor(mut s: WmState, target: MonitorTarget)
     if other == s.workspaces.len() { return }
     let j = s.current
     let m = s.workspaces[j].monitor
-    let replacement = s.workspaces.len()
-    for i in 0..s.workspaces.len() {
-        if i == j || s.workspaces[i].monitor != m { continue }
-        if replacement == s.workspaces.len() { replacement = i }
-        if s.occupied(i) { replacement = i; break }
-    }
+    let replacement = s.replacement(m, false)
     if replacement == s.workspaces.len() {
-        s.workspaces[other].monitor = m
-        s.workspaces[other].home = s.monitors[m].name.clone()
-        s.workspaces[other].resume_active = false
+        s.assign_home(other, m)
+    } else {
+        if s.workspaces[replacement].home.is_empty() { s.assign_home(replacement, m) }
+        s.activate(replacement)
     }
-    s.workspaces[j].monitor = dest
-    s.workspaces[j].home = s.monitors[dest].name.clone()
-    s.workspaces[j].resume_active = false
-    if replacement < s.workspaces.len() { s.activate(replacement) }
+    s.assign_home(j, dest)
     s.revision += 1
     s.select(j)
 }
@@ -584,7 +662,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
     let p = ApplyPlan.empty()
     if s.paused || s.monitors.is_empty() {
         match action {
-            .Quit | .ReloadConfig | .TogglePause | .SetPause(_) | .ToggleAnimation | .SetAnimation(_) => ()
+            .Quit | .ReloadConfig | .TogglePause | .SetPause(_) | .ToggleAnimation | .SetAnimation(_) | .ToggleCorner | .SetCorner(_) => ()
             _ => return p
         }
     }
@@ -594,6 +672,8 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
     let count = s.workspaces.len()
     let old = s.workspaces[j].layout
     match action {
+        .ToggleCorner => s.set_corner_preference(s.config.corner_preference.toggle())
+        .SetCorner(c) => s.set_corner_preference(c)
         .ToggleAnimation => s.set_animation_enabled(!s.config.animation.enabled)
         .SetAnimation(on) => s.set_animation_enabled(on)
         .TogglePause => {
@@ -664,9 +744,18 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
                 s.transfer(id, j)
             }
         }
-        .FocusWorkspace(name) => { let dest = s.ensure(name, m); s.select(dest) }
-        .MoveToWorkspace(name) => { let dest = s.ensure(name, m); s.transfer(id, dest) }
-        .MoveAndFollowWorkspace(name) => { let dest = s.ensure(name, m); s.transfer(id, dest); s.select(dest) }
+        .FocusWorkspace(name) => { let dest = s.resolve_workspace(name, m); s.select(dest) }
+        .MoveToWorkspace(name) => {
+            if id != 0 {
+                let dest = s.resolve_workspace(name, m)
+                s.transfer(id, dest)
+            }
+        }
+        .MoveAndFollowWorkspace(name) => {
+            let dest = s.resolve_workspace(name, m)
+            if id != 0 { s.transfer(id, dest) }
+            s.select(dest)
+        }
         .FocusMonitor(d) => {
             if s.adjacent_workspace(d) is .Some(dest) { s.select(dest) }
         }
@@ -707,6 +796,13 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
 
 pub fn WmState.drain_events(mut s: WmState) -> Vec<WmEvent> {
     std.mem.replace(mut s.events, [])
+}
+
+pub fn WmState.set_corner_preference(mut s: WmState, corner: CornerPreference) {
+    if s.config.corner_preference == corner { return }
+    s.revision += 1
+    s.config.corner_preference = corner
+    s.events.push(.CornerChanged { corner })
 }
 
 pub fn WmState.set_animation_enabled(mut s: WmState, enabled: bool) {

@@ -214,3 +214,17 @@ test "dispatch routes workspace monitor targets" {
     assert route(s, request_line("dispatch move-workspace-monitor 1")).action == .Some(.MoveWorkspaceToMonitor(.Index(1)))
     assert route(s, request_line("dispatch move-workspace-monitor right")).action == .Some(.MoveWorkspaceToMonitor(.Dir(.Right)))
 }
+
+test "corner commands route directly and through dispatch" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    for prefix in ["", "dispatch "] {
+        assert route(s, request_line("${prefix}corner square")).action == .Some(.SetCorner(.Square))
+        assert route(s, request_line("${prefix}corner round_small")).action == .Some(.SetCorner(.RoundSmall))
+        assert route(s, request_line("${prefix}corner toggle")).action == .Some(.ToggleCorner)
+        assert route(s, request_line("${prefix}toggle-corner")).action == .Some(.ToggleCorner)
+        for bad in ["corner", "corner triangle", "corner square extra", "toggle-corner extra"] {
+            let reply = route(s, request_line("$prefix$bad"))
+            assert reply.action.is_none() && reply.body.contains("error")
+        }
+    }
+}

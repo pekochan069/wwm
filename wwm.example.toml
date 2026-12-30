@@ -7,7 +7,7 @@ auto_split_longest_side = true
 focus_follows_mouse = false
 cursor_follows_focus = false
 hide_method = "hide" # offscreen or cloak
-corner_preference = "round"
+corner_preference = "round" # default, square, round, round_small
 
 # All spacing is in logical pixels at 96 DPI.
 [gaps]
@@ -68,49 +68,42 @@ port = 6123
 
 # Defining any entries replaces the built-in list for that table.
 
+# The primary starts on 1, other monitors on 2, 3, ... from left to right.
+# Set bind_monitor to pin a workspace to a monitor index.
 [[workspace]]
 name = "1"
-bind_monitor = 0
 keep_alive = true
 
 [[workspace]]
 name = "2"
-bind_monitor = 0
 keep_alive = false
 
 [[workspace]]
 name = "3"
-bind_monitor = 0
 keep_alive = false
 
 [[workspace]]
 name = "4"
-bind_monitor = 0
 keep_alive = false
 
 [[workspace]]
 name = "5"
-bind_monitor = 0
 keep_alive = false
 
 [[workspace]]
 name = "6"
-bind_monitor = 1
 keep_alive = false
 
 [[workspace]]
 name = "7"
-bind_monitor = 1
 keep_alive = false
 
 [[workspace]]
 name = "8"
-bind_monitor = 1
 keep_alive = false
 
 [[workspace]]
 name = "9"
-bind_monitor = 1
 keep_alive = false
 
 # Rules accept case-insensitive * and ? patterns in exe, class_name and title.

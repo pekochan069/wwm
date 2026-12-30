@@ -98,6 +98,7 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
             "exit-mode" => .Some(.ExitMode)
             "reload" => .Some(.ReloadConfig)
             "reconcile" => .Some(.Reconcile)
+            "toggle-corner" => .Some(.ToggleCorner)
             "toggle-animation" => .Some(.ToggleAnimation)
             "toggle-pause" => .Some(.TogglePause)
             "pause" => .Some(.SetPause(true))
@@ -109,6 +110,11 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
     let rest = text[args[0].len()..text.len()].trim()
     if rest.is_empty() { return .None }
     match args[0] {
+        "corner" => {
+            if rest == "toggle" { return .Some(.ToggleCorner) }
+            let .Some(c) = wwm_core.CornerPreference.parse(rest) else { return .None }
+            return .Some(.SetCorner(c))
+        }
         "animation" => return match rest {
             "on" => .Some(.SetAnimation(true))
             "off" => .Some(.SetAnimation(false))

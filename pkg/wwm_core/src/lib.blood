@@ -247,10 +247,23 @@ pub enum CornerPreference {
 
 pub fn CornerPreference.parse(s: str) -> Option<CornerPreference> {
     if s == "default" { return .Some(.Default) }
-    if s == "square" || s == "none" { return .Some(.Square) }
+    if s == "square" || s == "none" || s == "sharp" { return .Some(.Square) }
     if s == "round" || s == "rounded" { return .Some(.Round) }
     if s == "round_small" || s == "small" { return .Some(.RoundSmall) }
     .None
+}
+
+pub fn CornerPreference.name(c: CornerPreference) -> str {
+    match c {
+        .Default => "default"
+        .Square => "square"
+        .Round => "round"
+        .RoundSmall => "round_small"
+    }
+}
+
+pub fn CornerPreference.toggle(c: CornerPreference) -> CornerPreference {
+    if c == .Square { .Round } else { .Square }
 }
 
 pub fn CornerPreference.to_dwm_u32(c: CornerPreference) -> u32 {
@@ -367,6 +380,8 @@ pub enum Action {
     SetLayout(LayoutKind)
     ToggleAnimation
     SetAnimation(bool)
+    SetCorner(CornerPreference)
+    ToggleCorner
     TogglePause
     SetPause(bool)
     ToggleFloating
@@ -399,6 +414,7 @@ pub enum WmEvent {
     LayoutChanged { workspace: str, layout: LayoutKind }
     PausedChanged { paused: bool }
     AnimationChanged { enabled: bool }
+    CornerChanged { corner: CornerPreference }
     ModeChanged { mode: str }
     MonitorsChanged { count: u64 }
     ConfigReloaded
