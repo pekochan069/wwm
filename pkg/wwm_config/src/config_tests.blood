@@ -28,6 +28,7 @@ test "flip shortcuts match the starter and example" {
 }
 
 test "starter reproduces all default tables" {
+    assert default_toml().contains("# [[app]]")
     let c = parse(default_toml())?
     let defaults = wwm_core.WmConfig.default_config()
     assert c.keybinds == defaults.keybinds
@@ -206,4 +207,48 @@ test "workspace monitor shortcuts use Alt Shift arrows and M by default" {
     assert binds.contains(wwm_core.KeybindConfig {
         mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0x4D }, action: .MoveWorkspaceToMonitor(.Next)
     })
+}
+
+test "app shortcuts extend defaults with launch fields" {
+    let result = try parse("[[app]]\nkey='alt+c'\ncommand='code'\nargs='.'\ndir='%USERPROFILE%'\nmode='work'")
+    assert result.is_ok()
+    let .Ok(c) = result else { return }
+    let expected = wwm_core.WmConfig.default_config()
+    expected.keybinds.push(wwm_core.KeybindConfig {
+        mode: "work", stroke: wwm_core.KeyStroke { mods: 1, vk: 67 },
+        action: .Launch(wwm_core.LaunchSpec { command: "code", args: ".", dir: "%USERPROFILE%" })
+    })
+    assert c.keybinds == expected.keybinds
+}
+
+test "last app overrides the same mode and stroke even before custom bindings" {
+    let apps = "[[app]]\nkey='alt+h'\ncommand='chrome'\n[[app]]\nkey='alt+h'\ncommand='wt.exe'"
+    let c = parse("$apps\n[[keybind]]\nkey='alt+h'\naction='quit'\n[[keybind]]\nmode='work'\nkey='alt+h'\naction='reload'")?
+    assert c.keybinds.len() == 2
+    assert c.keybinds[0].mode == "work" && c.keybinds[0].action == .ReloadConfig
+    assert c.keybinds[1].mode == "default" && c.keybinds[1].action == .Launch(wwm_core.LaunchSpec {
+        command: "wt.exe", args: "", dir: ""
+    })
+    assert parse(apps)?.keybinds.len() == wwm_core.WmConfig.default_config().keybinds.len()
+}
+
+priv fn app_error_line(source: str) -> u64 {
+    try {
+        let _ = parse(source)?
+        0
+    } catch { ConfigError { line, .. } => line }
+}
+
+test "app errors identify incomplete tables and invalid fields" {
+    assert app_error_line("# test\n[[app]]\ncommand='wt'") == 2
+    assert app_error_line("[[app]]\nkey='alt+c'\n[general]") == 1
+    for blank in ["", "   "] {
+        assert app_error_line("[[app]]\nkey='alt+c'\ncommand='$blank'") == 3
+        assert app_error_line("[[app]]\nkey='alt+c'\ncommand='code'\nmode='$blank'") == 4
+    }
+    assert app_error_line("[[app]]\nkey='alt+bogus'\ncommand='code'") == 2
+}
+
+test "return aliases enter" {
+    assert parse_key("alt+return") == parse_key("alt+enter")
 }

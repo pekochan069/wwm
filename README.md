@@ -61,6 +61,31 @@ Monitor indices start at zero from the left. Gaps and padding use 96-DPI logical
 
 The parser supports the tables and one-line scalar assignments in the example file. Each explicitly defined array of tables replaces its built-in list. Invalid edits leave the previous configuration active. Restart for port changes.
 
+## App shortcuts
+
+Add a block to `wwm.toml` for each shortcut. Set `mode` to restrict a shortcut to a named mode. App shortcuts take precedence over ordinary bindings regardless of table order. Existing `exec` actions and IPC commands still accept a command line.
+
+```toml
+# [[app]] adds shortcuts without replacing the default [[keybind]] list.
+# The last app wins for the same key and mode (default mode is "default").
+# Use PATH executables, App Paths (chrome, msedge), .cmd/.bat, .lnk,
+# URIs (ms-settings:) or %ENV% paths. Uncomment a complete block to enable it.
+# [[app]]
+# key = "alt+return"
+# command = "wt.exe"
+
+# [[app]]
+# key = "alt+c"
+# command = "chrome"
+# args = "--new-window"
+
+# [[app]]
+# key = "alt+e"
+# command = "code"
+# args = "."
+# dir = "%USERPROFILE%"
+```
+
 ## Status bar
 
 Keep `wwmbar.exe` beside `wwm.exe`. By default, wwm starts a native bar on each monitor and stops it on exit. Edit `[bar]` in `wwm.toml` to change the position (`"top"` or `"bottom"`), height, font, colors and individual widgets. wwm reloads changes automatically. Set `enabled = false` to stop the managed bar.
