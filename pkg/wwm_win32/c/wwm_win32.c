@@ -758,21 +758,27 @@ void wwm_win32_focus(Id id, unsigned warp) {
 }
 void wwm_win32_close_window(Id id) { PostMessageW(hwnd(id), WM_CLOSE, 0, 0); }
 
+#define MAX_LAUNCH_WORKERS 16
+static volatile LONG launch_inflight;
+
 typedef struct {
+  wchar_t *raw_file, *raw_params, *raw_dir;
   wchar_t *file, *params, *dir;
+  wchar_t storage[];
 } LaunchJob;
 
 static void free_launch(LaunchJob *job) {
-  free(job->file);
-  free(job->params);
-  free(job->dir);
-  free(job);
+  if (job) {
+    free(job->file);
+    free(job->params);
+    free(job->dir);
+    free(job);
+  }
+  InterlockedDecrement(&launch_inflight);
 }
 
 static BOOL launch_text(const char *s, size_t len, wchar_t *out) {
-  out[0] = 0;
-  return !len || (s && len < 32767 && !memchr(s, 0, len) &&
-                  wide(s, len, out, PATH_CAP));
+  return !len || (s && wide(s, len, out, (int)len + 1));
 }
 
 static wchar_t *trim_launch(wchar_t *s) {
@@ -799,12 +805,29 @@ static wchar_t *expand_launch(const wchar_t *s) {
   return n && n <= PATH_CAP ? _wcsdup(expanded) : NULL;
 }
 
-static BOOL resolve_launch(LaunchJob *job, wchar_t *file, wchar_t *params,
-                           wchar_t *dir) {
-  file = trim_launch(file);
-  params = trim_launch(params);
-  dir = unquote_launch(trim_launch(dir));
-  BOOL split = FALSE;
+static BOOL launch_path_exists(const wchar_t *path, const wchar_t *dir) {
+  if (!dir || !*dir || *path == L'\\' || *path == L'/' ||
+      (iswalpha(path[0]) && path[1] == L':') || wcsstr(path, L"://"))
+    return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+
+  wchar_t combined[PATH_CAP];
+  size_t n = wcslen(dir), len = wcslen(path);
+  BOOL separator = dir[n - 1] != L'\\' && dir[n - 1] != L'/';
+  if (n + separator + len >= PATH_CAP)
+    return FALSE;
+  wmemcpy(combined, dir, n);
+  if (separator)
+    combined[n++] = L'\\';
+  wmemcpy(combined + n, path, len + 1);
+  return GetFileAttributesW(combined) != INVALID_FILE_ATTRIBUTES;
+}
+
+static BOOL resolve_launch(LaunchJob *job) {
+  wchar_t *dir = unquote_launch(trim_launch(job->raw_dir));
+  if (*dir && !(job->dir = expand_launch(dir)))
+    return FALSE;
+
+  wchar_t *file = job->raw_file, *params = job->raw_params;
   if (*params) {
     file = unquote_launch(file);
   } else if (*file == L'"') {
@@ -814,60 +837,88 @@ static BOOL resolve_launch(LaunchJob *job, wchar_t *file, wchar_t *params,
     *end = 0;
     params = trim_launch(end + 1);
   } else {
-    split = TRUE;
+    wchar_t *space = wcspbrk(file, L" \t");
+    if (space) {
+      wchar_t *scheme = wcsstr(file, L"://");
+      wchar_t *candidate = scheme && scheme < space ? _wcsdup(file) : expand_launch(file);
+      if (candidate && *candidate && launch_path_exists(candidate, job->dir)) {
+        job->file = candidate;
+        return TRUE;
+      }
+      free(candidate);
+      *space = 0;
+      params = trim_launch(space + 1);
+    }
   }
 
   job->file = wcsstr(file, L"://") ? _wcsdup(file) : expand_launch(file);
   if (!job->file || !*job->file)
     return FALSE;
-  if (split) {
-    wchar_t *space = wcspbrk(job->file, L" \t");
-    if (space && GetFileAttributesW(job->file) == INVALID_FILE_ATTRIBUTES) {
-      *space = 0;
-      params = trim_launch(space + 1);
-    }
-  }
-  if (*params && !(job->params = _wcsdup(params)))
-    return FALSE;
-  if (*dir && !(job->dir = expand_launch(dir)))
-    return FALSE;
-  return *job->file != 0;
+  return !*params || (job->params = expand_launch(params)) != NULL;
 }
 
 static DWORD WINAPI launch_worker(void *data) {
   LaunchJob *job = data;
-  HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-  SHELLEXECUTEINFOW sei = {.cbSize = sizeof(sei)};
-  sei.fMask = SEE_MASK_FLAG_NO_UI;
-  sei.lpFile = job->file;
-  sei.lpParameters = job->params;
-  sei.lpDirectory = job->dir;
-  sei.nShow = SW_SHOWNORMAL;
-  if (!ShellExecuteExW(&sei))
-    fwprintf(stderr, L"wwm: launch failed (%lu): %ls\n", GetLastError(), job->file);
-  if (SUCCEEDED(hr))
-    CoUninitialize();
+  if (resolve_launch(job)) {
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    SHELLEXECUTEINFOW sei = {.cbSize = sizeof(sei)};
+    sei.fMask = SEE_MASK_FLAG_NO_UI;
+    sei.lpFile = job->file;
+    sei.lpParameters = job->params;
+    sei.lpDirectory = job->dir;
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei))
+      fwprintf(stderr, L"wwm: launch failed (%lu)\n", GetLastError());
+    if (SUCCEEDED(hr))
+      CoUninitialize();
+  }
   free_launch(job);
   return 0;
 }
 
 int wwm_win32_launch(const char *cmd, size_t cmd_len, const char *args,
                      size_t args_len, const char *dir, size_t dir_len) {
-  wchar_t file[PATH_CAP], params[PATH_CAP], directory[PATH_CAP];
-  if (!cmd_len || !launch_text(cmd, cmd_len, file) ||
-      !launch_text(args, args_len, params) || !launch_text(dir, dir_len, directory))
+  if (!cmd_len || cmd_len >= 32767 || args_len >= 32767 || dir_len >= 32767)
     return 0;
 
-  LaunchJob *job = calloc(1, sizeof(*job));
+  LONG cur;
+  do {
+    cur = InterlockedCompareExchange(&launch_inflight, 0, 0);
+    if (cur >= MAX_LAUNCH_WORKERS)
+      return 0;
+  } while (InterlockedCompareExchange(&launch_inflight, cur + 1, cur) != cur);
+
+  // Each UTF-8 byte contributes at most one UTF-16 code unit.
+  size_t units = cmd_len + args_len + dir_len + 3;
+  LaunchJob *job = calloc(1, sizeof(*job) + units * sizeof(wchar_t));
   if (!job)
-    return 0;
-  if (resolve_launch(job, file, params, directory)) {
-    HANDLE thread = CreateThread(NULL, 0, launch_worker, job, 0, NULL);
-    if (thread) {
-      CloseHandle(thread);
-      return 1;
-    }
+    goto fail;
+  job->raw_file = job->storage;
+  job->raw_params = job->raw_file + cmd_len + 1;
+  job->raw_dir = job->raw_params + args_len + 1;
+  if (!launch_text(cmd, cmd_len, job->raw_file) ||
+      !launch_text(args, args_len, job->raw_params) ||
+      !launch_text(dir, dir_len, job->raw_dir))
+    goto fail;
+
+  job->raw_file = trim_launch(job->raw_file);
+  job->raw_params = trim_launch(job->raw_params);
+  if (!*job->raw_file)
+    goto fail;
+  if (!*job->raw_params && *job->raw_file == L'"') {
+    wchar_t *start = job->raw_file + 1;
+    wchar_t *end = wcschr(start, L'"');
+    if (!end || end == start)
+      goto fail;
   }
+
+  HANDLE thread = CreateThread(NULL, 0, launch_worker, job, 0, NULL);
+  if (!thread)
+    goto fail;
+  CloseHandle(thread);
+  return 1;
+
+fail:
   free_launch(job);
   return 0;
 }
