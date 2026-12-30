@@ -1020,6 +1020,48 @@ test "workspace push keeps the destination workspace and prefers an occupied rep
     assert s.workspaces[0].monitor == 1 && s.workspaces[0].active
 }
 
+priv fn disconnected_ninth_workspace(move c: WmConfig) -> WmState {
+    c.workspaces[8].bind_monitor = .Some(2)
+    let s = WmState.new(move c)
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96), monitor(3, 3200, 96)])
+    let _ = s.dispatch_action(.FocusWorkspace("9"))
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    assert s.workspaces[8].active && s.workspaces[8].monitor == 0
+    s
+}
+
+test "reload after disconnect and push preserves the destination window" {
+    let s = disconnected_ninth_workspace(WmConfig.default_config())
+    let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Next))
+    assert s.workspaces[8].monitor == 1 && s.workspaces[8].active
+    let _ = s.dispatch_action(.FocusWorkspace("6"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "app", 2))
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    assert s.workspaces[5].active && s.current == 0
+    let p = s.reload(s.config.clone())
+    assert s.workspaces[5].active && !s.workspaces[8].active
+    assert p.placements[0].window_id == 1 && p.placements[0].visible
+}
+
+test "reload after disconnect and swap preserves both monitors" {
+    let c = WmConfig.default_config()
+    for i in 6..8 { c.workspaces[i].bind_monitor = .Some(0) }
+    let s = disconnected_ninth_workspace(move c)
+    let _ = s.dispatch_action(.FocusWorkspace("6"))
+    let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Prev))
+    assert s.workspaces[5].monitor == 0 && s.workspaces[8].monitor == 1
+    // Give the swapped-out workspace a neighbor on its new monitor.
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Next))
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "app", 2))
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    assert s.workspaces[0].active && s.current == 1
+    let p = s.reload(s.config.clone())
+    assert s.workspaces[0].active && !s.workspaces[8].active
+    assert s.workspaces[1].active && !s.workspaces[5].active
+    assert p.placements[0].window_id == 1 && p.placements[0].visible
+}
+
 test "sole workspace swaps with the destination active workspace" {
     let c = WmConfig.default_config()
     for i in 1..c.workspaces.len() { c.workspaces[i].bind_monitor = .Some(1) }
