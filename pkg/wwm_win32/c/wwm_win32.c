@@ -805,26 +805,77 @@ static wchar_t *expand_launch(const wchar_t *s) {
   return n && n <= PATH_CAP ? _wcsdup(expanded) : NULL;
 }
 
-static BOOL launch_path_exists(const wchar_t *path, const wchar_t *dir) {
+static void normalize_slashes(wchar_t *s) {
+  if (!s || wcsstr(s, L"://"))
+    return;
+  for (; *s; ++s)
+    if (*s == L'/')
+      *s = L'\\';
+}
+
+static wchar_t *expand_launch_path(const wchar_t *path) {
+  wchar_t *expanded = expand_launch(path);
+  normalize_slashes(expanded);
+  return expanded;
+}
+
+static wchar_t *launch_target(const wchar_t *file) {
+  return wcsstr(file, L"://") ? _wcsdup(file) : expand_launch_path(file);
+}
+
+static DWORD launch_path_attrs(const wchar_t *path, const wchar_t *dir) {
   if (!dir || !*dir || *path == L'\\' || *path == L'/' ||
       (iswalpha(path[0]) && path[1] == L':') || wcsstr(path, L"://"))
-    return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+    return GetFileAttributesW(path);
 
   wchar_t combined[PATH_CAP];
   size_t n = wcslen(dir), len = wcslen(path);
   BOOL separator = dir[n - 1] != L'\\' && dir[n - 1] != L'/';
   if (n + separator + len >= PATH_CAP)
-    return FALSE;
+    return INVALID_FILE_ATTRIBUTES;
   wmemcpy(combined, dir, n);
   if (separator)
     combined[n++] = L'\\';
   wmemcpy(combined + n, path, len + 1);
-  return GetFileAttributesW(combined) != INVALID_FILE_ATTRIBUTES;
+  return GetFileAttributesW(combined);
+}
+
+// Try the full path, then successively shorter file prefixes. Only the
+// full path can be a directory. Leave PATH and App Paths lookup to the shell.
+static wchar_t *existing_launch_target(wchar_t *file, wchar_t *space,
+                                       const wchar_t *dir, wchar_t **params) {
+  wchar_t *scheme = wcsstr(file, L"://");
+  if (scheme && scheme < space)
+    return NULL;
+
+  wchar_t *end = file + wcslen(file);
+  for (;;) {
+    wchar_t saved = *end;
+    *end = 0;
+    wchar_t *candidate = saved ? launch_target(file) : expand_launch_path(file);
+    *end = saved;
+    if (candidate && *candidate) {
+      DWORD attrs = launch_path_attrs(candidate, dir);
+      if (attrs != INVALID_FILE_ATTRIBUTES &&
+          (!saved || !(attrs & FILE_ATTRIBUTE_DIRECTORY))) {
+        if (saved)
+          *params = trim_launch(end);
+        return candidate;
+      }
+    }
+    free(candidate);
+    if (end == space)
+      return NULL;
+    while (end > space && !iswspace(end[-1]))
+      --end;
+    while (end > space && iswspace(end[-1]))
+      --end;
+  }
 }
 
 static BOOL resolve_launch(LaunchJob *job) {
   wchar_t *dir = unquote_launch(trim_launch(job->raw_dir));
-  if (*dir && !(job->dir = expand_launch(dir)))
+  if (*dir && !(job->dir = expand_launch_path(dir)))
     return FALSE;
 
   wchar_t *file = job->raw_file, *params = job->raw_params;
@@ -837,21 +888,20 @@ static BOOL resolve_launch(LaunchJob *job) {
     *end = 0;
     params = trim_launch(end + 1);
   } else {
-    wchar_t *space = wcspbrk(file, L" \t");
-    if (space) {
-      wchar_t *scheme = wcsstr(file, L"://");
-      wchar_t *candidate = scheme && scheme < space ? _wcsdup(file) : expand_launch(file);
-      if (candidate && *candidate && launch_path_exists(candidate, job->dir)) {
-        job->file = candidate;
-        return TRUE;
+    wchar_t *space = file;
+    while (*space && !iswspace(*space))
+      ++space;
+    if (*space) {
+      job->file = existing_launch_target(file, space, job->dir, &params);
+      if (!job->file) {
+        *space = 0;
+        params = trim_launch(space + 1);
       }
-      free(candidate);
-      *space = 0;
-      params = trim_launch(space + 1);
     }
   }
 
-  job->file = wcsstr(file, L"://") ? _wcsdup(file) : expand_launch(file);
+  if (!job->file)
+    job->file = launch_target(file);
   if (!job->file || !*job->file)
     return FALSE;
   return !*params || (job->params = expand_launch(params)) != NULL;
@@ -859,18 +909,24 @@ static BOOL resolve_launch(LaunchJob *job) {
 
 static DWORD WINAPI launch_worker(void *data) {
   LaunchJob *job = data;
-  if (resolve_launch(job)) {
+  if (!resolve_launch(job)) {
+    fwprintf(stderr, L"wwm: launch failed (invalid command)\n");
+  } else {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    SHELLEXECUTEINFOW sei = {.cbSize = sizeof(sei)};
-    sei.fMask = SEE_MASK_FLAG_NO_UI;
-    sei.lpFile = job->file;
-    sei.lpParameters = job->params;
-    sei.lpDirectory = job->dir;
-    sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei))
-      fwprintf(stderr, L"wwm: launch failed (%lu)\n", GetLastError());
-    if (SUCCEEDED(hr))
-      CoUninitialize();
+    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) {
+      fwprintf(stderr, L"wwm: launch failed (0x%08lx)\n", (unsigned long)hr);
+    } else {
+      SHELLEXECUTEINFOW sei = {.cbSize = sizeof(sei)};
+      sei.fMask = SEE_MASK_FLAG_NO_UI;
+      sei.lpFile = job->file;
+      sei.lpParameters = job->params;
+      sei.lpDirectory = job->dir;
+      sei.nShow = SW_SHOWNORMAL;
+      if (!ShellExecuteExW(&sei))
+        fwprintf(stderr, L"wwm: launch failed (%lu)\n", GetLastError());
+      if (SUCCEEDED(hr))
+        CoUninitialize();
+    }
   }
   free_launch(job);
   return 0;
@@ -905,11 +961,18 @@ int wwm_win32_launch(const char *cmd, size_t cmd_len, const char *args,
   job->raw_params = trim_launch(job->raw_params);
   if (!*job->raw_file)
     goto fail;
-  if (!*job->raw_params && *job->raw_file == L'"') {
+  if (*job->raw_file == L'"') {
     wchar_t *start = job->raw_file + 1;
-    wchar_t *end = wcschr(start, L'"');
-    if (!end || end == start)
+    wchar_t *end = *job->raw_params ? job->raw_file + wcslen(job->raw_file) - 1
+                                    : wcschr(start, L'"');
+    if (!end)
       goto fail;
+    if (*end == L'"') {
+      while (start < end && iswspace(*start))
+        ++start;
+      if (start >= end)
+        goto fail;
+    }
   }
 
   HANDLE thread = CreateThread(NULL, 0, launch_worker, job, 0, NULL);
