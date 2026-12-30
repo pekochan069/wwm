@@ -54,23 +54,36 @@ priv fn WmState.ensure(mut s: WmState, name: str) -> u64 {
     s.workspaces.len() - 1
 }
 
+priv fn WmState.set_binding(mut s: WmState, i: u64, binding: Option<u64>) {
+    if s.workspaces[i].bind_monitor == binding { return }
+    if binding.is_some() || (!s.workspaces[i].active && !s.occupied(i)) {
+        s.workspaces[i].home = ""
+    } else if s.workspaces[i].home.is_empty() && s.workspaces[i].monitor < s.monitors.len() {
+        let m = s.workspaces[i].monitor
+        s.workspaces[i].home = s.monitors[m].name.clone()
+    }
+    s.workspaces[i].bind_monitor = binding
+}
+
 priv fn WmState.configure(mut s: WmState) -> bool {
     let layout_changed = false
+    let configured = Set.new<u64>()
     for i in 0..s.config.workspaces.len() {
         let c = s.config.workspaces[i].clone()
         let m: Option<u64> = if c.bind_monitor is .Some(b) { .Some(b.to_u64()) } else { .None }
         let j = s.ensure(c.name)
+        let _ = configured.insert(j)
         s.workspaces[j].keep_alive = c.keep_alive
-        if s.workspaces[j].bind_monitor != m {
-            if m.is_some() || (!s.workspaces[j].active && !s.occupied(j)) {
-                s.workspaces[j].home = ""
-            }
-        }
-        s.workspaces[j].bind_monitor = m
+        s.set_binding(j, m)
         if c.layout is .Some(k) {
             if s.workspaces[j].layout != k { layout_changed = true }
             s.workspaces[j].layout = k
         }
+    }
+    for i in 0..s.workspaces.len() {
+        if configured.contains(i) { continue }
+        s.workspaces[i].keep_alive = false
+        s.set_binding(i, .None)
     }
     if s.workspaces.is_empty() { let _ = s.ensure("1") }
     layout_changed
@@ -204,7 +217,7 @@ pub fn WmState.on_monitors_changed(mut s: WmState, monitors: Vec<MonitorInfo>) -
         if chosen == s.workspaces.len() {
             for i in 0..s.workspaces.len() {
                 let ws = s.workspaces[i]
-                if ws.bind_monitor.is_none() && ws.home.is_empty() && !ws.active {
+                if ws.bind_monitor.is_none() && ws.home.is_empty() && !ws.active && !s.occupied(i) {
                     chosen = i
                     s.assign_home(i, m)
                     break
@@ -249,7 +262,7 @@ priv fn WmState.replacement(s: WmState, m: u64, allow_remote: bool) -> u64 {
             if local == none { local = i }
         } else if ws.bind_monitor.is_none() && !s.occupied(i) {
             if ws.home.is_empty() && unassigned == none { unassigned = i }
-            if allow_remote && remote == none { remote = i }
+            if allow_remote && !ws.resume_active && remote == none { remote = i }
         }
     }
     if local != none { return local }
