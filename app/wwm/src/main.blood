@@ -60,7 +60,7 @@ priv fn Desktop.sync_tray(d: Desktop) needs { wwm_win32.Win32 } {
         tip = "wwm - WS ${ws.name} [${ws.layout.name()}]"
     }
     if !enabled { tip.push(" (anim off)") }
-    wwm_win32.Win32.tray_update(d.state.paused, enabled, d.autostart, tip)
+    wwm_win32.Win32.tray_update(d.state.paused, enabled, d.state.config.corner_preference == .Square, d.autostart, tip)
 }
 
 priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.Win32, std.sys.Clock, std.sys.Stdio } {
@@ -155,8 +155,12 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
     let id = e.id
     if e.kind == 14 {
         match e.vk {
-            1 | 2 => {
-                let action: wwm_core.Action = if e.vk == 1 { .TogglePause } else { .ToggleAnimation }
+            1 | 2 | 7 => {
+                let action: wwm_core.Action = match e.vk {
+                    1 => .TogglePause
+                    2 => .ToggleAnimation
+                    _ => .ToggleCorner
+                }
                 let p = d.state.dispatch_action(action)
                 d.dispatch(p)
             }

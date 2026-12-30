@@ -351,7 +351,7 @@ typedef struct Record {
   unsigned hidden;
   DWORD original_color, original_corner;
   RECT saved;
-  BOOL decorated;
+  BOOL decorated, border_set;
   struct Record *next;
 } Record;
 static Record *records;
@@ -494,8 +494,9 @@ int wwm_win32_text(Id id, unsigned field, char *buf, size_t cap) {
 static COLORREF color(unsigned rgb) {
   return RGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
 }
-static void decorate(HWND h, DWORD rgb, DWORD corner) {
-  DwmSetWindowAttribute(h, 34, &rgb, sizeof rgb);
+static void decorate(HWND h, BOOL set_color, DWORD rgb, DWORD corner) {
+  if (set_color)
+    DwmSetWindowAttribute(h, 34, &rgb, sizeof rgb);
   DwmSetWindowAttribute(h, 33, &corner, sizeof corner);
 }
 static void restore(Record *r) {
@@ -669,10 +670,11 @@ static BOOL place(const Placement *p, HDWP *batch, unsigned method, BOOL dwm) {
       SWP_NOACTIVATE | SWP_NOOWNERZORDER | (p->raise ? 0 : SWP_NOZORDER);
   if (r->hidden == 1)
     flags |= SWP_SHOWWINDOW;
-  if (dwm || r->decorated || p->corner) {
-    decorate(h, dwm ? color(p->color) : 0xffffffff, p->corner);
-    r->decorated = TRUE;
-  }
+  // Default (0) is an explicit corner preference even without DWM borders.
+  decorate(h, dwm || r->border_set, dwm ? color(p->color) : r->original_color,
+           p->corner);
+  r->border_set = dwm;
+  r->decorated = TRUE;
   if (!r->hidden && !p->raise && x == outer.left && y == outer.top &&
       w == outer.right - outer.left && ht == outer.bottom - outer.top)
     return TRUE;
@@ -1114,7 +1116,8 @@ static HWND tray_window;
 static BOOL tray_stopping;
 static UINT msg_taskbar_created;
 static HICON tray_icons[2];
-static BOOL tray_paused, tray_anim_enabled, tray_autostart_enabled;
+static BOOL tray_paused, tray_anim_enabled, tray_square_corners,
+    tray_autostart_enabled;
 static wchar_t tray_tip[128];
 
 static HICON create_tray_icon(BOOL paused) {
@@ -1176,8 +1179,8 @@ static void notify_tray(DWORD action) {
   LeaveCriticalSection(&tray_lock);
 }
 
-void wwm_win32_tray_update(unsigned paused, unsigned anim, unsigned autostart,
-                           const char *tip, size_t len) {
+void wwm_win32_tray_update(unsigned paused, unsigned anim, unsigned square_corners,
+                           unsigned autostart, const char *tip, size_t len) {
   wchar_t next[128] = {0};
   // At most three UTF-8 bytes per UTF-16 code unit.
   size_t n = min(len, (size_t)381);
@@ -1192,6 +1195,7 @@ void wwm_win32_tray_update(unsigned paused, unsigned anim, unsigned autostart,
   BOOL changed = tray_paused != !!paused || wcscmp(tray_tip, next);
   tray_paused = !!paused;
   tray_anim_enabled = !!anim;
+  tray_square_corners = !!square_corners;
   tray_autostart_enabled = !!autostart;
   lstrcpynW(tray_tip, next, ARRAYSIZE(tray_tip));
   if (tray_window && (!tray_added || changed))
@@ -1218,6 +1222,7 @@ static void tray_menu(HWND h) {
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, tray_paused ? MF_CHECKED : 0, 1001, L"Pause Tiling");
   AppendMenuW(menu, tray_anim_enabled ? MF_CHECKED : 0, 1002, L"Animations");
+  AppendMenuW(menu, tray_square_corners ? MF_CHECKED : 0, 1007, L"Square Corners");
   AppendMenuW(menu, tray_autostart_enabled ? MF_CHECKED : 0, 1003,
               L"Start with Windows");
   LeaveCriticalSection(&tray_lock);
@@ -1232,7 +1237,7 @@ static void tray_menu(HWND h) {
                        pt.x, pt.y, h, NULL);
   PostMessageW(h, WM_NULL, 0, 0);
   DestroyMenu(menu);
-  if (cmd >= 1001 && cmd <= 1006)
+  if (cmd >= 1001 && cmd <= 1007)
     post_tray_command(cmd - 1000);
 }
 
@@ -1326,7 +1331,7 @@ static void release_record(Record *r) {
   if (GetPropW(r->h, property) == (HANDLE)r) {
     restore(r);
     if (r->decorated)
-      decorate(r->h, r->original_color, r->original_corner);
+      decorate(r->h, r->border_set, r->original_color, r->original_corner);
     RemovePropW(r->h, property);
   }
   free(r);
@@ -1348,6 +1353,7 @@ static void stop_tray(void) {
     CloseHandle(tray_ready);
     tray_thread = tray_ready = NULL;
     tray_paused = tray_anim_enabled = tray_autostart_enabled = FALSE;
+    tray_square_corners = FALSE;
     tray_tip[0] = 0;
     DeleteCriticalSection(&tray_lock);
   }
