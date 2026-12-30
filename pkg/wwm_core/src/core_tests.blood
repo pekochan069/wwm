@@ -992,6 +992,8 @@ test "workspace push keeps the destination workspace and prefers an occupied rep
     let _ = s.dispatch_action(.ToggleFloating)
     let _ = s.dispatch_action(.FocusWorkspace("3"))
     let _ = s.on_window_shown(WindowInfo.default_normal(3, "C", "app", 1))
+    let _ = s.dispatch_action(.FocusWorkspace("6"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(4, "D", "app", 2))
     let _ = s.dispatch_action(.FocusWorkspace("1"))
     let _ = s.drain_events()
     let rev = s.revision
@@ -1002,6 +1004,12 @@ test "workspace push keeps the destination workspace and prefers an occupied rep
     assert s.revision > rev && s.workspaces[s.current].focus() == 2
     assert s.windows[0].ws == 0 && !s.windows[0].floating
     assert s.windows[1].ws == 0 && s.windows[1].floating
+    assert s.windows[3].info.id == 4 && s.windows[3].ws == 5
+    let hidden = false
+    for placement in p.placements {
+        if placement.window_id == 4 { hidden = !placement.visible }
+    }
+    assert hidden
     for i in 0..2 {
         assert p.placements[i].window_id == i + 1 && p.placements[i].visible
         assert p.placements[i].visible_rect.x >= 1600

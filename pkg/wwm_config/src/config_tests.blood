@@ -263,5 +263,6 @@ test "app errors identify incomplete tables and invalid fields" {
 }
 
 test "return aliases enter" {
+    assert parse_key("alt+return") == .Some(wwm_core.KeyStroke { mods: 1, vk: 13 })
     assert parse_key("alt+return") == parse_key("alt+enter")
 }
