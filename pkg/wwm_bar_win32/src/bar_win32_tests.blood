@@ -1,0 +1,83 @@
+namespace wwm_bar_win32
+
+priv fn item(zone: u32, width: i32) -> RawLayoutItem {
+    RawLayoutItem { zone, width }
+}
+
+priv fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RawRect {
+    RawRect { left, top, right, bottom }
+}
+
+priv fn layout(w: i32, h: i32, dpi: u32, bottom: u32, items: [RawLayoutItem]) -> Vec<RawRect> needs { BarWin32Ffi } {
+    let out: Vec<RawRect> = []
+    for _ in items {
+        out.push(rect(-1, -1, -1, -1))
+    }
+    BarWin32Ffi.layout_rects(w, h, dpi, bottom, items, mut out.items.slice_mut(0, items.len()))
+    out
+}
+
+test "asymmetric widgets leave the title centered on the bar" {
+    provide { BarWin32Ffi } {
+        let r = layout(1920, 30, 96, 0, [item(0, 100), item(1, 400), item(2, 340)])
+        assert r[1].left == 760
+        assert r[1].right == 1160
+    }
+}
+
+test "center group skips empty items and scales the gap at 144 dpi" {
+    provide { BarWin32Ffi } {
+        let r = layout(1000, 40, 144, 0, [item(1, 100), item(1, 0), item(1, 200)])
+        assert r[0].left == 346
+        assert r[0].right == 446
+        assert r[1] == rect(0, 0, 0, 0)
+        assert r[2].left == 454
+        assert r[2].right == 654
+    }
+}
+
+test "center shifts away from either side and clips only when necessary" {
+    provide { BarWin32Ffi } {
+        let right = layout(1000, 30, 96, 0, [item(1, 400), item(2, 400)])
+        assert right[0].left == 186
+        assert right[0].right == 586
+        assert right[1].left == 591
+        let left = layout(1000, 30, 96, 0, [item(0, 400), item(1, 400)])
+        assert left[0].right == 409
+        assert left[1].left == 414
+        assert left[1].right == 814
+        let both = layout(1000, 30, 96, 0, [item(0, 400), item(1, 400), item(2, 400)])
+        assert both[1].left == 414
+        assert both[1].right == 586
+    }
+}
+
+test "pills have equal insets inside the border on either edge" {
+    provide { BarWin32Ffi } {
+        let top = layout(100, 30, 96, 0, [item(1, 40)])
+        assert top[0] == rect(30, 3, 70, 26)
+        let bottom = layout(100, 30, 96, 1, [item(1, 40)])
+        assert bottom[0] == rect(30, 4, 70, 27)
+    }
+}
+
+test "short bars use the available interior before sacrificing the border" {
+    provide { BarWin32Ffi } {
+        let short = layout(100, 4, 96, 0, [item(1, 40)])
+        assert short[0].bottom == 3
+        assert short[0].top == 0
+        let tiny = layout(100, 1, 96, 1, [item(1, 40)])
+        assert tiny[0] == rect(30, 0, 70, 1)
+    }
+}
+
+test "crowded bar preserves trailing widgets and leaves the title empty" {
+    provide { BarWin32Ffi } {
+        let r = layout(100, 30, 0, 0, [item(0, 60), item(1, 40), item(2, -1), item(2, 20), item(2, 40)])
+        assert r[0].right == 21
+        assert r[1] == rect(0, 0, 0, 0)
+        assert r[2] == rect(0, 0, 0, 0)
+        assert r[3] == rect(26, 3, 46, 26)
+        assert r[4] == rect(51, 3, 91, 26)
+    }
+}
