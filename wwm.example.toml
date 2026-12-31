@@ -166,19 +166,19 @@ action = "focus right"
 
 [[keybind]]
 key = "alt+shift+h"
-action = "swap left"
+action = "move left"
 
 [[keybind]]
 key = "alt+shift+j"
-action = "swap down"
+action = "move down"
 
 [[keybind]]
 key = "alt+shift+k"
-action = "swap up"
+action = "move up"
 
 [[keybind]]
 key = "alt+shift+l"
-action = "swap right"
+action = "move right"
 
 [[keybind]]
 key = "alt+shift+left"

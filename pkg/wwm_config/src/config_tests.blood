@@ -286,3 +286,17 @@ test "corner styles accept aliases and reject unknown values" {
     assert parse("[general]\ncorner_preference='default'")?.corner_preference == .Default
     assert (try parse("[general]\ncorner_preference='triangle'")).is_err()
 }
+
+test "directional move shortcuts match core starter and example" {
+    provide { std.sys.Host } {
+        let example = std.sys.Fs.read_text("wwm.example.toml")?
+        let expected: Vec<(u32, wwm_core.Direction)> = [(0x48, .Left), (0x4A, .Down), (0x4B, .Up), (0x4C, .Right)]
+        for c in [wwm_core.WmConfig.default_config(), parse(default_toml())?, parse(example)?] {
+            for (vk, d) in expected {
+                assert c.keybinds.contains(wwm_core.KeybindConfig {
+                    mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk }, action: .MoveDir(d)
+                })
+            }
+        }
+    }
+}

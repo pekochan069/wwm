@@ -798,9 +798,15 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
             if find_neighbor(tiles, id, d) is .Some(target) { s.workspaces[j].tree.swap(id, target) }
         }
         .MoveDir(d) => {
-            let tiles = s.tiles(j)
-            if find_neighbor(tiles, id, d) is .Some(target) { s.workspaces[j].tree.swap(id, target) }
-            else if s.adjacent_workspace(d) is .Some(dest) { s.transfer(id, dest) }
+            if id != 0 {
+                let neighbor: Option<u64> = .None
+                if s.workspaces[j].fullscreen != id { neighbor = find_neighbor(s.tiles(j), id, d) }
+                if neighbor is .Some(target) { s.workspaces[j].tree.swap(id, target) }
+                else if s.adjacent_workspace(d) is .Some(dest) {
+                    s.transfer(id, dest)
+                    s.select(dest)
+                }
+            }
         }
     }
     if count != s.workspaces.len() { s.revision += 1 }

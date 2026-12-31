@@ -165,6 +165,12 @@ priv fn Desktop.dispatch(mut d: Desktop, p: wwm_core.ApplyPlan) needs { std.sys.
     else { d.apply(p) }
 }
 
+priv fn Desktop.remove_window(mut d: Desktop, id: u64) needs { std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } {
+    d.animator.remove(id)
+    let p = d.state.on_window_destroyed(id)
+    d.apply(p)
+}
+
 priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } {
     let id = e.id
     if e.kind == 14 {
@@ -205,11 +211,7 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
     let i = d.state.index(id)
     let known = i < d.state.windows.len()
     if e.kind == 3 {
-        if known {
-            d.animator.remove(id)
-            let p = d.state.on_window_destroyed(id)
-            d.apply(p)
-        }
+        if known { d.remove_window(id) }
         return
     }
     if e.kind == 4 {
@@ -235,7 +237,10 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
         }
         if !known || d.animator.is_active() { return }
     }
-    let .Some(info) = wwm_win32.Win32.window(id) else { return }
+    let .Some(info) = wwm_win32.Win32.window(id) else {
+        if known && e.kind == 2 { d.remove_window(id) }
+        return
+    }
     if e.kind == 7 || e.kind == 10 {
         if known {
             d.state.on_window_title_changed(id, info.title)

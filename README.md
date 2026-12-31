@@ -41,7 +41,7 @@ Quit from the tray, press Alt+Shift+E or use `wwmctl dispatch quit`. Normal shut
 | Keys | Action |
 | --- | --- |
 | Alt + H/J/K/L or arrows | Focus left/down/up/right |
-| Alt + Shift + H/J/K/L | Swap tiles |
+| Alt + Shift + H/J/K/L | Move the focused window by swapping tiles within the workspace or crossing to the adjacent monitor at an edge |
 | Alt + Shift + Arrows | Move the active workspace to the adjacent monitor |
 | Alt + Shift + M | Move the active workspace to the next monitor |
 | Alt + Shift + X | Swap left and right groups at the nearest horizontal tree split |

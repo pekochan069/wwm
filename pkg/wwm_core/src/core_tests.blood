@@ -1584,3 +1584,65 @@ test "active border snaps across monitors without an old border" {
     assert a.border_track.is_none()
     assert a.tick_frame(10, .Some(remote)).border == .Some(remote)
 }
+
+test "directional move shortcuts follow a sole window across monitors and back" {
+    let s = dual_state()
+    let _ = s.on_window_shown(WindowInfo.default_normal(17, "A", "app", 1))
+    let _ = s.drain_events()
+    let mods = MOD_ALT | MOD_SHIFT
+    let right = s.on_key_pressed(KeyStroke { mods, vk: 0x4C })
+    assert s.windows[0].ws == 1
+    assert s.current == 1 && right.focus_window == .Some(17)
+    let .Some(border) = right.border else { assert false; return }
+    assert border.window_id == 17 && border.monitor_id == 2 && border.rect.x >= 1600
+    assert s.drain_events().contains(WmEvent.WorkspaceFocused { workspace: "2", monitor_id: 2 })
+    let left = s.on_key_pressed(KeyStroke { mods, vk: 0x48 })
+    assert s.windows[0].ws == 0 && s.current == 0 && left.focus_window == .Some(17)
+    assert s.drain_events().contains(WmEvent.WorkspaceFocused { workspace: "1", monitor_id: 1 })
+}
+
+test "directional move swaps local tiles before crossing the edge" {
+    let s = dual_state()
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "app", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(2, "B", "app", 1))
+    let _ = s.on_window_focused(1)
+    let p = s.dispatch_action(.MoveDir(.Right))
+    assert s.current == 0 && s.windows[0].ws == 0
+    assert p.placements[0].visible_rect.x > p.placements[1].visible_rect.x
+    let next = s.dispatch_action(.MoveDir(.Right))
+    assert s.windows[0].ws == 1 && s.current == 1 && next.focus_window == .Some(1)
+}
+
+test "directional move follows a floating window" {
+    let s = dual_state()
+    let _ = s.on_window_shown(WindowInfo.default_normal(17, "A", "app", 1))
+    let _ = s.dispatch_action(.ToggleFloating)
+    let p = s.dispatch_action(.MoveDir(.Right))
+    assert s.windows[0].floating && s.windows[0].ws == 1
+    assert s.current == 1 && p.focus_window == .Some(17)
+}
+
+test "directional move skips hidden tiles behind fullscreen" {
+    let s = dual_state()
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "app", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(2, "B", "app", 1))
+    let _ = s.on_window_focused(1)
+    let _ = s.dispatch_action(.ToggleFullscreen)
+    let p = s.dispatch_action(.MoveDir(.Right))
+    assert s.windows[0].ws == 1 && s.windows[1].ws == 0
+    assert s.current == 1 && p.focus_window == .Some(1)
+}
+
+test "directional move ignores empty workspaces and outer edges" {
+    let s = dual_state()
+    let _ = s.drain_events()
+    let rev = s.revision
+    let _ = s.dispatch_action(.MoveDir(.Right))
+    assert s.current == 0 && s.revision == rev && s.drain_events().is_empty()
+    let _ = s.on_window_shown(WindowInfo.default_normal(17, "A", "app", 1))
+    let _ = s.drain_events()
+    rev = s.revision
+    let _ = s.dispatch_action(.MoveDir(.Left))
+    assert s.current == 0 && s.windows[0].ws == 0
+    assert s.revision == rev && s.drain_events().is_empty()
+}
