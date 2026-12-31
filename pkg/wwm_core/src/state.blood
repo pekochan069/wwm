@@ -116,13 +116,14 @@ pub fn WmState.reload(mut s: WmState, move config: WmConfig) -> ApplyPlan {
             if decision != w.decision { changed.push((w.info.clone(), w.ws)) }
         }
         for (info, ws) in changed {
-            let _ = s.on_window_destroyed(info.id)
+            s.unmanage_window(info.id)
             let _ = s.on_window_shown(info)
             let i = s.index(info.id)
             if i < s.windows.len() && s.windows[i].decision.target_workspace.is_none() && s.windows[i].ws != ws {
                 s.transfer(info.id, ws)
             }
         }
+        s.reset_transient_workspaces()
         return s.plan()
     }
     p
@@ -283,7 +284,7 @@ priv fn WmState.resolve_workspace(mut s: WmState, name: str, m: u64) -> u64 {
     let dest = s.ensure(name)
     let ws = s.workspaces[dest]
     if !ws.home.is_empty() && ws.monitor == m && ws.home == s.monitors[m].name { return dest }
-    if ws.bind_monitor.is_some() || ws.active || s.occupied(dest) { return dest }
+    if ws.bind_monitor.is_some() || ws.active || s.occupied(dest) || (ws.keep_alive && !ws.home.is_empty()) { return dest }
     s.assign_home(dest, m)
     s.revision += 1
     dest
@@ -387,17 +388,21 @@ priv fn WmState.after_detach(mut s: WmState, focused: bool) -> ApplyPlan {
     p
 }
 
-pub fn WmState.on_window_destroyed(mut s: WmState, id: u64) -> ApplyPlan {
-    let focused = id != 0 && s.workspaces[s.current].focus() == id
+priv fn WmState.unmanage_window(mut s: WmState, id: u64) {
     let i = s.index(id)
     if i < s.windows.len() {
         let j = s.windows[i].ws
         s.workspaces[j].detach(id)
         let _ = s.windows.try_remove(i)
-        s.reset_transient_workspaces()
         s.revision += 1
         s.events.push(.WindowUnmanaged { window_id: id })
     }
+}
+
+pub fn WmState.on_window_destroyed(mut s: WmState, id: u64) -> ApplyPlan {
+    let focused = id != 0 && s.workspaces[s.current].focus() == id
+    s.unmanage_window(id)
+    s.reset_transient_workspaces()
     s.after_detach(focused)
 }
 
@@ -807,6 +812,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
                 if neighbor is .Some(target) { s.workspaces[j].tree.swap(id, target) }
                 else if s.adjacent_workspace(d) is .Some(dest) {
                     s.transfer(id, dest)
+                    s.workspaces[dest].fullscreen = 0
                     s.select(dest)
                 }
             }

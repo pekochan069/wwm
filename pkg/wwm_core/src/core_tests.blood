@@ -234,6 +234,33 @@ test "JSON preserves escaped window titles and event metadata" {
     assert std.json.Cursor.new(snapshot).field("focus")?.as_u64()? == 81
 }
 
+test "rule reload preserves a secondary home until its last window is ignored" {
+    let s = dual_state()
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(99, "editor", "edit.exe", 2))
+    let _ = s.dispatch_action(.MoveToWorkspace("3"))
+    let _ = s.dispatch_action(.FocusWorkspace("3"))
+    let _ = s.dispatch_action(.SetLayout(.Monocle))
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    assert !s.workspaces[2].active && s.workspaces[2].home == "display2"
+
+    let c = WmConfig.default_config()
+    let r = WindowRule.empty("editor")
+    r.exe = .Some("edit.exe")
+    r.floating = true
+    c.rules = [r]
+    let _ = s.reload(c.clone())
+    assert s.windows[0].info.id == 99 && s.windows[0].floating && s.windows[0].ws == 2
+    assert s.workspaces[2].monitor == 1
+    assert s.workspaces[2].home == "display2"
+    assert s.workspaces[2].layout == .Monocle
+
+    c.rules[0].ignore = true
+    let _ = s.reload(move c)
+    assert s.windows.is_empty()
+    assert s.workspaces[2].home.is_empty()
+}
+
 test "hot reload reclassifies matching hidden windows in place" {
     let s = WmState.new(WmConfig.default_config())
     let _ = s.on_monitors_changed([monitor(1, 0, 96)])
@@ -1238,6 +1265,30 @@ test "focusing an active empty workspace on another monitor keeps it there" {
     }
 }
 
+test "persistent empty workspaces keep their first monitor assignment" {
+    let c = WmConfig.default_config()
+    c.workspaces[3].keep_alive = true
+    c.workspaces[4].keep_alive = true
+    let s = WmState.new(move c)
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    let _ = s.dispatch_action(.FocusWorkspace("4"))
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    assert !s.workspaces[3].active
+    assert s.workspaces[3].monitor == 1 && s.workspaces[3].home == "display2"
+
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    assert s.current == 0
+    let _ = s.dispatch_action(.FocusWorkspace("4"))
+    assert s.current == 3
+    assert s.workspaces[3].monitor == 1 && s.workspaces[3].home == "display2"
+
+    assert s.workspaces[4].home.is_empty()
+    let _ = s.dispatch_action(.FocusWorkspace("5"))
+    assert s.current == 4
+    assert s.workspaces[4].monitor == 1 && s.workspaces[4].home == "display2"
+}
+
 test "remote replacement reserves an empty workspace for reconnect" {
     let c = WmConfig.default_config()
     c.workspaces = c.workspaces.slice(0, 3)
@@ -1696,6 +1747,22 @@ test "directional move skips hidden tiles behind fullscreen" {
     let p = s.dispatch_action(.MoveDir(.Right))
     assert s.windows[0].ws == 1 && s.windows[1].ws == 0
     assert s.current == 1 && p.focus_window == .Some(1)
+}
+
+test "directional move exits destination fullscreen to reveal the moved window" {
+    let s = dual_state()
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "app", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(2, "B", "app", 2))
+    let _ = s.on_window_focused(2)
+    let _ = s.dispatch_action(.ToggleFullscreen)
+    assert s.workspaces[1].fullscreen == 2
+    let _ = s.on_window_focused(1)
+    let p = s.dispatch_action(.MoveDir(.Right))
+    assert s.windows[0].ws == 1 && s.current == 1
+    assert s.workspaces[1].fullscreen == 0
+    assert p.focus_window == .Some(1)
+    assert p.placements[0].window_id == 1
+    assert p.placements[0].visible && p.placements[0].visible_rect.x >= 1600
 }
 
 test "directional move ignores empty workspaces and outer edges" {
