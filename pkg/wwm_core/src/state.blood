@@ -689,7 +689,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
     let p = ApplyPlan.empty()
     if s.paused || s.monitors.is_empty() {
         match action {
-            .Quit | .ReloadConfig | .TogglePause | .SetPause(_) | .ToggleAnimation | .SetAnimation(_) |
+            .Quit | .ReloadConfig | .ToggleHelp | .TogglePause | .SetPause(_) | .ToggleAnimation | .SetAnimation(_) |
             .ToggleCorner | .SetCorner(_) | .ToggleCursorFollowsFocus | .SetCursorFollowsFocus(_) => ()
             _ => return p
         }
@@ -725,6 +725,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
         .CloseFocused => { if id != 0 { p.close_window = .Some(id) } }
         .EnterMode(mode) => s.set_mode(mode)
         .ExitMode => s.set_mode("default")
+        .ToggleHelp => p.toggle_help = true
         .BalanceTree => {
             s.workspaces[j].tree.balance()
             s.workspaces[j].master_ratio = s.config.master_ratio_permille
@@ -826,6 +827,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
     layout.quit_requested = p.quit_requested
     layout.reload_requested = p.reload_requested
     layout.reconcile_requested = p.reconcile_requested
+    layout.toggle_help = p.toggle_help
     layout.minimize_window = p.minimize_window
     layout.close_window = p.close_window
     layout.launch = p.launch

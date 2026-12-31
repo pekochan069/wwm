@@ -58,6 +58,7 @@ Quit from the tray, press Alt+Shift+E or use `wwmctl dispatch quit`. Normal shut
 | Alt + Shift + P | Pause or resume tiling |
 | Alt + Shift + B | Balance tree splits |
 | Alt + Shift + Q | Close focused window |
+| Alt + Shift + / | Toggle shortcut help overlay |
 | Alt + Shift + R | Reload configuration |
 
 Gaps and padding use 96-DPI logical pixels. The parser supports the tables and one-line scalar assignments in the example file. Each explicitly defined array of tables replaces its built-in list. Invalid edits leave the previous configuration active. Restart for port changes.

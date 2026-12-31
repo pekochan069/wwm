@@ -7,6 +7,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <windows.h>
+#include <windowsx.h>
 #include <shellapi.h>
 #include <limits.h>
 #include <objbase.h>
@@ -827,10 +828,9 @@ int wwm_win32_warp_cursor(Id id) {
   return SetCursorPos(point.x, point.y) != FALSE;
 }
 
-int wwm_win32_focus(Id id, unsigned warp) {
-  HWND target = hwnd(id);
+static void focus_hwnd(HWND target) {
   if (!IsWindow(target))
-    return 0;
+    return;
   if (IsIconic(target))
     ShowWindow(target, SW_RESTORE);
   if (GetForegroundWindow() != target)
@@ -856,7 +856,495 @@ int wwm_win32_focus(Id id, unsigned warp) {
     if (attached_fg)
       AttachThreadInput(self, fg, FALSE);
   }
+}
+
+int wwm_win32_focus(Id id, unsigned warp) {
+  HWND target = hwnd(id);
+  if (!IsWindow(target))
+    return 0;
+  focus_hwnd(target);
   return warp && wwm_win32_warp_cursor(id);
+}
+
+typedef struct {
+  uint32_t kind;
+  uint32_t pad;
+  uint64_t key_offset;
+  uint64_t key_len;
+  uint64_t desc_offset;
+  uint64_t desc_len;
+} RawHelpRow;
+
+typedef struct {
+  int32_t x, y, w, h;
+  uint32_t dpi;
+  uint32_t bg, fg, accent, muted, border;
+  uint32_t corner;
+  uint32_t pad;
+  uint64_t title_offset, title_len;
+  uint64_t subtitle_offset, subtitle_len;
+  uint64_t font_offset, font_len;
+} RawHelpHeader;
+
+typedef struct {
+  unsigned kind;
+  wchar_t *key;
+  wchar_t *desc;
+  int col;
+  int y;
+  int key_w;
+} HelpRow;
+
+static HWND help_window, help_prev_fg;
+static BOOL help_visible_flag, help_activating, help_close_hover, help_tracking;
+static RawHelpHeader help_hdr;
+static wchar_t *help_title, *help_subtitle;
+static HelpRow *help_rows;
+static size_t help_count;
+static HFONT help_font_title, help_font_sub, help_font_sec, help_font_key,
+    help_font_desc;
+static int help_dpi = 96;
+static int help_win_w, help_win_h, help_header_h, help_pad, help_col_gap;
+static int help_col_w, help_col_count, help_content_h, help_scroll,
+    help_max_scroll;
+static RECT help_close_rect;
+
+static int help_px(int v) { return MulDiv(v, help_dpi, 96); }
+
+static wchar_t *help_dup_utf8(const char *buf, size_t total, uint64_t off,
+                              uint64_t len) {
+  if (!len || off > total || len > total - off || len > INT_MAX)
+    return _wcsdup(L"");
+  int need = MultiByteToWideChar(CP_UTF8, 0, buf + off, (int)len, NULL, 0);
+  if (need <= 0)
+    return _wcsdup(L"");
+  wchar_t *out = calloc((size_t)need + 1, sizeof(wchar_t));
+  if (!out)
+    return NULL;
+  MultiByteToWideChar(CP_UTF8, 0, buf + off, (int)len, out, need);
+  out[need] = 0;
+  return out;
+}
+
+static HFONT help_make_font(const wchar_t *family, int pt, int weight) {
+  return CreateFontW(-MulDiv(pt, help_dpi, 72), 0, 0, 0, weight, FALSE, FALSE,
+                     FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                     CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                     DEFAULT_PITCH | FF_SWISS,
+                     (family && *family) ? family : L"Segoe UI");
+}
+
+static void help_clear_content(void) {
+  free(help_title);
+  free(help_subtitle);
+  help_title = help_subtitle = NULL;
+  for (size_t i = 0; i < help_count; ++i) {
+    free(help_rows[i].key);
+    free(help_rows[i].desc);
+  }
+  free(help_rows);
+  help_rows = NULL;
+  help_count = 0;
+  if (help_font_title)
+    DeleteObject(help_font_title);
+  if (help_font_sub)
+    DeleteObject(help_font_sub);
+  if (help_font_sec)
+    DeleteObject(help_font_sec);
+  if (help_font_key)
+    DeleteObject(help_font_key);
+  if (help_font_desc)
+    DeleteObject(help_font_desc);
+  help_font_title = help_font_sub = help_font_sec = help_font_key =
+      help_font_desc = NULL;
+}
+
+static void help_hide_internal(BOOL restore_focus) {
+  if (!help_window)
+    return;
+  BOOL was_fg = GetForegroundWindow() == help_window;
+  help_visible_flag = FALSE;
+  help_close_hover = FALSE;
+  ShowWindow(help_window, SW_HIDE);
+  if (restore_focus && was_fg && help_prev_fg && IsWindow(help_prev_fg))
+    focus_hwnd(help_prev_fg);
+  help_prev_fg = NULL;
+}
+
+static void help_scroll_by(int delta) {
+  int next = help_scroll + delta;
+  if (next < 0)
+    next = 0;
+  if (next > help_max_scroll)
+    next = help_max_scroll;
+  if (next != help_scroll) {
+    help_scroll = next;
+    InvalidateRect(help_window, NULL, FALSE);
+  }
+}
+
+static void help_paint(HWND h) {
+  PAINTSTRUCT ps;
+  HDC screen = BeginPaint(h, &ps);
+  RECT client;
+  GetClientRect(h, &client);
+  int cw = client.right - client.left, ch = client.bottom - client.top;
+  if (cw <= 0 || ch <= 0) {
+    EndPaint(h, &ps);
+    return;
+  }
+  HDC dc = CreateCompatibleDC(screen);
+  HBITMAP bmp = CreateCompatibleBitmap(screen, cw, ch);
+  HGDIOBJ old_bmp = SelectObject(dc, bmp);
+  SetBkMode(dc, TRANSPARENT);
+
+  // Background and 1px frame border
+  SelectObject(dc, GetStockObject(DC_BRUSH));
+  SelectObject(dc, GetStockObject(DC_PEN));
+  SetDCBrushColor(dc, color(help_hdr.bg));
+  FillRect(dc, &client, (HBRUSH)GetStockObject(DC_BRUSH));
+
+  // Header
+  int pad = help_pad;
+  RECT title_r = {pad, help_px(12), help_close_rect.left - help_px(12),
+                  help_px(36)};
+  SelectObject(dc, help_font_title);
+  SetTextColor(dc, color(help_hdr.fg));
+  if (help_title)
+    DrawTextW(dc, help_title, -1, &title_r,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
+                  DT_END_ELLIPSIS);
+
+  RECT sub_r = {pad, help_px(36), help_close_rect.left - help_px(12),
+                help_header_h - help_px(6)};
+  SelectObject(dc, help_font_sub);
+  SetTextColor(dc, color(help_hdr.muted));
+  if (help_subtitle)
+    DrawTextW(dc, help_subtitle, -1, &sub_r,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
+                  DT_END_ELLIPSIS);
+
+  // Close button
+  SetDCBrushColor(dc, color(help_close_hover ? help_hdr.border : help_hdr.bg));
+  SetDCPenColor(dc, color(help_close_hover ? help_hdr.accent : help_hdr.border));
+  RoundRect(dc, help_close_rect.left, help_close_rect.top,
+            help_close_rect.right, help_close_rect.bottom, help_px(6),
+            help_px(6));
+  SelectObject(dc, help_font_key);
+  SetTextColor(dc, color(help_close_hover ? help_hdr.fg : help_hdr.muted));
+  DrawTextW(dc, L"\u00D7", -1, &help_close_rect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+  // Header divider
+  RECT div = {pad, help_header_h - 1, cw - pad, help_header_h};
+  SetDCBrushColor(dc, color(help_hdr.border));
+  FillRect(dc, &div, (HBRUSH)GetStockObject(DC_BRUSH));
+
+  // Scrollable body
+  int body_top = help_header_h + help_px(10);
+  int body_bot = ch - help_px(14);
+  int saved = SaveDC(dc);
+  IntersectClipRect(dc, pad, body_top, cw - pad, body_bot);
+
+  int row_h = help_px(28);
+  int sec_h = help_px(26);
+  int pill_vpad = help_px(3);
+  int pill_rad = help_px(6);
+  int gap_kd = help_px(12);
+
+  for (size_t i = 0; i < help_count; ++i) {
+    const HelpRow *r = &help_rows[i];
+    int x0 = pad + r->col * (help_col_w + help_col_gap);
+    int y0 = body_top + r->y - help_scroll;
+    int h_item = (r->kind == 0) ? sec_h : row_h;
+    if (y0 + h_item < body_top || y0 > body_bot)
+      continue;
+    if (r->kind == 0) {
+      RECT sr = {x0, y0, x0 + help_col_w, y0 + sec_h - help_px(4)};
+      SelectObject(dc, help_font_sec);
+      SetTextColor(dc, color(help_hdr.accent));
+      if (r->key)
+        DrawTextW(dc, r->key, -1, &sr,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
+                      DT_END_ELLIPSIS);
+      RECT ul = {x0, y0 + sec_h - help_px(3), x0 + help_col_w,
+                 y0 + sec_h - help_px(2)};
+      SetDCBrushColor(dc, color(help_hdr.border));
+      FillRect(dc, &ul, (HBRUSH)GetStockObject(DC_BRUSH));
+    } else {
+      int kw = r->key_w;
+      int max_kw = help_col_w / 2;
+      if (kw > max_kw)
+        kw = max_kw;
+      RECT pill = {x0, y0 + pill_vpad, x0 + kw, y0 + row_h - pill_vpad};
+      SetDCBrushColor(dc, color(help_hdr.border));
+      SetDCPenColor(dc, color(help_hdr.muted));
+      RoundRect(dc, pill.left, pill.top, pill.right, pill.bottom, pill_rad,
+                pill_rad);
+      SelectObject(dc, help_font_key);
+      SetTextColor(dc, color(help_hdr.fg));
+      if (r->key)
+        DrawTextW(dc, r->key, -1, &pill,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
+                      DT_END_ELLIPSIS);
+
+      RECT dr = {pill.right + gap_kd, y0, x0 + help_col_w, y0 + row_h};
+      SelectObject(dc, help_font_desc);
+      SetTextColor(dc, color(help_hdr.fg));
+      if (r->desc)
+        DrawTextW(dc, r->desc, -1, &dr,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
+                      DT_END_ELLIPSIS);
+    }
+  }
+  RestoreDC(dc, saved);
+
+  // Subtle scrollbar thumb when scrollable
+  if (help_max_scroll > 0 && body_bot > body_top) {
+    int track_h = body_bot - body_top;
+    int thumb_h = max(help_px(24), (int)((int64_t)track_h * track_h /
+                                         max(1, help_content_h)));
+    int thumb_y = body_top + (int)((int64_t)(track_h - thumb_h) * help_scroll /
+                                   help_max_scroll);
+    int sb_w = help_px(4);
+    int sb_x = cw - help_px(8);
+    SetDCBrushColor(dc, color(help_hdr.muted));
+    SetDCPenColor(dc, color(help_hdr.muted));
+    RoundRect(dc, sb_x, thumb_y, sb_x + sb_w, thumb_y + thumb_h, sb_w, sb_w);
+  }
+
+  // Outer 1px border
+  SelectObject(dc, GetStockObject(NULL_BRUSH));
+  SetDCPenColor(dc, color(help_hdr.accent));
+  Rectangle(dc, 0, 0, cw, ch);
+
+  BitBlt(screen, 0, 0, cw, ch, dc, 0, 0, SRCCOPY);
+  SelectObject(dc, old_bmp);
+  DeleteObject(bmp);
+  DeleteDC(dc);
+  EndPaint(h, &ps);
+}
+
+static LRESULT CALLBACK help_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+  if (msg == WM_PAINT) {
+    help_paint(h);
+    return 0;
+  }
+  if (msg == WM_ERASEBKGND)
+    return 1;
+  if (msg == WM_KEYDOWN) {
+    if (w == VK_ESCAPE) {
+      help_hide_internal(TRUE);
+      return 0;
+    }
+    if (w == VK_DOWN || w == 'J') {
+      help_scroll_by(help_px(32));
+      return 0;
+    }
+    if (w == VK_UP || w == 'K') {
+      help_scroll_by(-help_px(32));
+      return 0;
+    }
+    if (w == VK_NEXT) {
+      help_scroll_by(help_px(200));
+      return 0;
+    }
+    if (w == VK_PRIOR) {
+      help_scroll_by(-help_px(200));
+      return 0;
+    }
+    if (w == VK_HOME) {
+      help_scroll_by(-help_max_scroll);
+      return 0;
+    }
+    if (w == VK_END) {
+      help_scroll_by(help_max_scroll);
+      return 0;
+    }
+  }
+  if (msg == WM_MOUSEWHEEL) {
+    int delta = GET_WHEEL_DELTA_WPARAM(w);
+    help_scroll_by(-delta * help_px(48) / WHEEL_DELTA);
+    return 0;
+  }
+  if (msg == WM_MOUSEMOVE) {
+    POINT pt = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+    BOOL hover = PtInRect(&help_close_rect, pt);
+    if (hover != help_close_hover) {
+      help_close_hover = hover;
+      InvalidateRect(h, &help_close_rect, FALSE);
+    }
+    if (!help_tracking) {
+      TRACKMOUSEEVENT tme = {.cbSize = sizeof(tme),
+                             .dwFlags = TME_LEAVE,
+                             .hwndTrack = h};
+      TrackMouseEvent(&tme);
+      help_tracking = TRUE;
+    }
+    return 0;
+  }
+  if (msg == WM_MOUSELEAVE) {
+    help_tracking = FALSE;
+    if (help_close_hover) {
+      help_close_hover = FALSE;
+      InvalidateRect(h, &help_close_rect, FALSE);
+    }
+    return 0;
+  }
+  if (msg == WM_LBUTTONUP) {
+    POINT pt = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+    if (PtInRect(&help_close_rect, pt)) {
+      help_hide_internal(TRUE);
+      return 0;
+    }
+  }
+  if (msg == WM_ACTIVATE) {
+    if (LOWORD(w) == WA_INACTIVE && !help_activating && help_visible_flag) {
+      help_hide_internal(FALSE);
+      return 0;
+    }
+  }
+  if (msg == WM_CLOSE) {
+    help_hide_internal(TRUE);
+    return 0;
+  }
+  return DefWindowProcW(h, msg, w, l);
+}
+
+int wwm_win32_help_visible(void) {
+  return help_window && help_visible_flag && IsWindowVisible(help_window);
+}
+
+void wwm_win32_help_hide(void) { help_hide_internal(TRUE); }
+
+void wwm_win32_help_show(const RawHelpHeader *hdr, const RawHelpRow *rows,
+                         size_t count, const char *text, size_t text_len) {
+  if (!help_window || !hdr)
+    return;
+  if (!help_visible_flag) {
+    HWND fg = GetForegroundWindow();
+    if (fg && fg != help_window)
+      help_prev_fg = fg;
+  }
+  help_clear_content();
+  help_hdr = *hdr;
+  help_dpi = hdr->dpi >= 48 ? (int)hdr->dpi : 96;
+  help_title =
+      help_dup_utf8(text, text_len, hdr->title_offset, hdr->title_len);
+  help_subtitle =
+      help_dup_utf8(text, text_len, hdr->subtitle_offset, hdr->subtitle_len);
+  wchar_t *font_name =
+      help_dup_utf8(text, text_len, hdr->font_offset, hdr->font_len);
+  help_font_title = help_make_font(font_name, 14, FW_SEMIBOLD);
+  help_font_sub = help_make_font(font_name, 9, FW_NORMAL);
+  help_font_sec = help_make_font(font_name, 9, FW_BOLD);
+  help_font_key = help_make_font(font_name, 9, FW_SEMIBOLD);
+  help_font_desc = help_make_font(font_name, 9, FW_NORMAL);
+  free(font_name);
+
+  if (count > 0 && rows) {
+    help_rows = calloc(count, sizeof(HelpRow));
+    if (help_rows) {
+      help_count = count;
+      for (size_t i = 0; i < count; ++i) {
+        help_rows[i].kind = rows[i].kind;
+        help_rows[i].key = help_dup_utf8(text, text_len, rows[i].key_offset,
+                                         rows[i].key_len);
+        help_rows[i].desc = help_dup_utf8(text, text_len, rows[i].desc_offset,
+                                          rows[i].desc_len);
+      }
+    }
+  }
+
+  // Measure keycap pill widths
+  HDC dc = GetDC(help_window);
+  if (dc) {
+    HGDIOBJ old_f = SelectObject(dc, help_font_key);
+    int pad_x = help_px(16);
+    int min_kw = help_px(44);
+    for (size_t i = 0; i < help_count; ++i) {
+      if (help_rows[i].kind == 1 && help_rows[i].key) {
+        SIZE sz = {0};
+        GetTextExtentPoint32W(dc, help_rows[i].key,
+                              (int)wcslen(help_rows[i].key), &sz);
+        help_rows[i].key_w = max(min_kw, (int)sz.cx + pad_x);
+      }
+    }
+    SelectObject(dc, old_f);
+    ReleaseDC(help_window, dc);
+  }
+
+  // Compute balanced 2-column (or 1-column on narrow monitors) layout
+  int work_w = hdr->w > 0 ? hdr->w : 1920;
+  int work_h = hdr->h > 0 ? hdr->h : 1080;
+  help_pad = help_px(22);
+  help_col_gap = help_px(28);
+  help_header_h = help_px(62);
+  int target_w = help_px(820);
+  int max_w = (work_w * 90) / 100;
+  help_win_w = min(target_w, max_w);
+  if (help_win_w < help_px(360))
+    help_win_w = min(work_w, help_px(360));
+  help_col_count = (help_win_w >= help_px(620)) ? 2 : 1;
+  help_col_w = (help_win_w - 2 * help_pad -
+                (help_col_count - 1) * help_col_gap) /
+               help_col_count;
+
+  int row_h = help_px(28);
+  int sec_h = help_px(26);
+  int sec_gap = help_px(14);
+  int col_y[2] = {0, 0};
+
+  size_t i = 0;
+  while (i < help_count) {
+    size_t end = i + 1;
+    while (end < help_count && help_rows[end].kind != 0)
+      ++end;
+    int col = (help_col_count == 2 && col_y[1] < col_y[0]) ? 1 : 0;
+    if (col_y[col] > 0)
+      col_y[col] += sec_gap;
+    for (size_t k = i; k < end; ++k) {
+      help_rows[k].col = col;
+      help_rows[k].y = col_y[col];
+      col_y[col] += (help_rows[k].kind == 0) ? sec_h : row_h;
+    }
+    i = end;
+  }
+
+  help_content_h = max(col_y[0], col_y[1]);
+  int body_pad_v = help_px(24);
+  int ideal_h = help_header_h + body_pad_v + help_content_h;
+  int max_h = (work_h * 84) / 100;
+  help_win_h = min(ideal_h, max_h);
+  if (help_win_h < help_header_h + help_px(80))
+    help_win_h = help_header_h + help_px(80);
+  int viewport_h = help_win_h - help_header_h - body_pad_v;
+  help_max_scroll = max(0, help_content_h - viewport_h);
+  if (help_scroll > help_max_scroll)
+    help_scroll = help_max_scroll;
+  if (!help_visible_flag)
+    help_scroll = 0;
+
+  int btn = help_px(26);
+  help_close_rect = (RECT){help_win_w - help_pad - btn, help_px(16),
+                           help_win_w - help_pad, help_px(16) + btn};
+
+  int wx = hdr->x + (work_w - help_win_w) / 2;
+  int wy = hdr->y + (work_h - help_win_h) / 2;
+
+  DWORD corner = hdr->corner;
+  DwmSetWindowAttribute(help_window, 33, &corner, sizeof corner);
+  DWORD border_col = color(hdr->accent);
+  DwmSetWindowAttribute(help_window, 34, &border_col, sizeof border_col);
+
+  help_activating = TRUE;
+  help_visible_flag = TRUE;
+  SetWindowPos(help_window, HWND_TOPMOST, wx, wy, help_win_w, help_win_h,
+               SWP_SHOWWINDOW);
+  InvalidateRect(help_window, NULL, FALSE);
+  UpdateWindow(help_window);
+  focus_hwnd(help_window);
+  help_activating = FALSE;
 }
 
 void wwm_win32_minimize_window(Id id) {
@@ -1341,6 +1829,7 @@ static void tray_menu(HWND h) {
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, 0, 1004, L"Reload Config");
   AppendMenuW(menu, 0, 1005, L"Reconcile Windows");
+  AppendMenuW(menu, 0, 1009, L"Shortcuts Help");
   AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
   AppendMenuW(menu, 0, 1006, L"Quit wwm");
   SetForegroundWindow(h);
@@ -1349,7 +1838,7 @@ static void tray_menu(HWND h) {
                        pt.x, pt.y, h, NULL);
   PostMessageW(h, WM_NULL, 0, 0);
   DestroyMenu(menu);
-  if (cmd >= 1001 && cmd <= 1008)
+  if (cmd >= 1001 && cmd <= 1009)
     post_tray_command(cmd - 1000);
 }
 
@@ -1493,6 +1982,13 @@ void wwm_win32_shutdown(void) {
     overlay = NULL;
     border_visible = FALSE;
   }
+  if (help_window) {
+    DestroyWindow(help_window);
+    help_window = NULL;
+    help_visible_flag = FALSE;
+    help_prev_fg = NULL;
+  }
+  help_clear_content();
   stop_tray();
   if (message_window) {
     DestroyWindow(message_window);
@@ -1531,8 +2027,15 @@ int wwm_win32_start(void) {
       WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
       wc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, NULL, NULL, inst, NULL);
   SetLayeredWindowAttributes(overlay, 0, 255, LWA_ALPHA);
+  wc.lpfnWndProc = help_proc;
+  wc.lpszClassName = L"WwmHelpOverlay";
+  wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+  RegisterClassW(&wc);
+  help_window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                                wc.lpszClassName, L"wwm Shortcuts", WS_POPUP,
+                                0, 0, 0, 0, NULL, NULL, inst, NULL);
   stopped = CreateEventW(NULL, TRUE, FALSE, NULL);
-  if (!overlay || !message_window || !stopped ||
+  if (!overlay || !help_window || !message_window || !stopped ||
       (GetConsoleWindow() && !SetConsoleCtrlHandler(control, TRUE)))
     goto failed;
   DWORD ranges[][2] = {{EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND},

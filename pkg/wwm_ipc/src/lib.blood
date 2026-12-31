@@ -33,7 +33,7 @@ pub fn route(s: wwm_core.WmState, line: str) -> Reply {
         }
     } else {
         match cmd {
-            "reload" | "reconcile" | "pause" | "resume" | "toggle-pause" | "toggle-animation" | "toggle-corner" |
+            "reload" | "reconcile" | "help" | "toggle-help" | "pause" | "resume" | "toggle-pause" | "toggle-animation" | "toggle-corner" |
             "toggle-cursor-follows-focus" | "animation on" | "animation off" | "animation toggle" => r.action = wwm_config.parse_action(cmd)
             _ => ()
         }

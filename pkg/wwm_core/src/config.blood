@@ -42,7 +42,7 @@ pub struct KeybindConfig {
 }
 
 pub fn KeybindConfig.allowed_when_paused(k: KeybindConfig) -> bool {
-    k.mode == "default" && (k.action == .TogglePause || k.action == .SetPause(false) || k.action == .Quit)
+    k.mode == "default" && (k.action == .TogglePause || k.action == .SetPause(false) || k.action == .ToggleHelp || k.action == .Quit)
 }
 
 /// User-defined window matching rule.
@@ -313,7 +313,8 @@ priv fn default_keybinds() -> Vec<KeybindConfig> {
     binds.push(kb("resize", 0, 0x4B, .Resize { dir: .Up, delta_px: 40 }))
     binds.push(kb("resize", 0, 0x4C, .Resize { dir: .Right, delta_px: 40 }))
 
-    // Reload config, reconcile, quit
+    // Reload config, help, quit
+    binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0xBF, .ToggleHelp))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x52, .ReloadConfig))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x45, .Quit))
 

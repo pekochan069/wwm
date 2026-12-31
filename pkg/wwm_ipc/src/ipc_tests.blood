@@ -251,3 +251,10 @@ test "dispatch routes minimize" {
     assert route(s, request_line("dispatch minimize")).action == .Some(.MinimizeFocused)
     assert route(s, request_line("dispatch minimize extra")).action.is_none()
 }
+
+test "help routes directly and through dispatch" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    for cmd in ["help", "toggle-help", "dispatch help", "dispatch toggle-help"] {
+        assert route(s, request_line(cmd)).action == .Some(.ToggleHelp)
+    }
+}

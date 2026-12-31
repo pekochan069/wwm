@@ -1834,3 +1834,61 @@ test "minimize action targets the focused window and respects empty or paused st
     assert s.on_key_pressed(key).minimize_window.is_none()
     assert s.dispatch_action(.MinimizeFocused).minimize_window.is_none()
 }
+
+test "toggle help shortcut works while active or paused and overlay class is ignored" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let stroke = KeyStroke { mods: MOD_ALT | MOD_SHIFT, vk: 0xBF }
+    assert s.on_key_pressed(stroke).toggle_help
+    let _ = s.dispatch_action(.SetPause(true))
+    assert s.on_key_pressed(stroke).toggle_help
+    assert s.dispatch_action(.ToggleHelp).toggle_help
+    let overlay = WindowInfo.default_normal(77, "wwm Shortcuts", "wwm.exe", 1)
+    overlay.class_name = "WwmHelpOverlay"
+    assert !classify_window(overlay, []).manage
+}
+
+test "help sheet formats keys compacts workspace runs and includes apps and modes" {
+    let c = WmConfig.default_config()
+    c.keybinds.push(KeybindConfig {
+        mode: "default",
+        stroke: KeyStroke { mods: MOD_ALT, vk: 13 },
+        action: .Launch(LaunchSpec { command: "wt.exe", args: "-w 0", dir: "" })
+    })
+    c.keybinds.push(KeybindConfig {
+        mode: "work",
+        stroke: KeyStroke { mods: MOD_WIN, vk: 123 },
+        action: .SetLayout(.Columns)
+    })
+    // Duplicate (default, Alt+H) should be shadowed by the earlier binding.
+    c.keybinds.push(KeybindConfig {
+        mode: "default",
+        stroke: KeyStroke { mods: MOD_ALT, vk: 0x48 },
+        action: .Quit
+    })
+    let sheet = build_help_sheet(c)
+    assert sheet.title == "wwm Shortcuts"
+    assert sheet.subtitle.contains("Alt+Shift+/")
+    let has_ws_range = false
+    let has_help = false
+    let has_app = false
+    let has_resize = false
+    let has_work = false
+    let quit_count: u64 = 0
+    for sec in sheet.sections {
+        if sec.title == "Mode: resize" { has_resize = true }
+        if sec.title == "Mode: work" {
+            has_work = sec.items.contains(HelpItem { key: "Win+F12", description: "Layout: columns" })
+        }
+        if sec.title == "Apps" {
+            has_app = sec.items.contains(HelpItem { key: "Alt+Enter", description: "Launch wt.exe -w 0" })
+        }
+        for item in sec.items {
+            if item.key == "Alt+1..9" && item.description == "Focus workspace 1..9" { has_ws_range = true }
+            if item.key == "Alt+Shift+/" && item.description == "Toggle shortcut help" { has_help = true }
+            if item.description == "Quit wwm" { quit_count += 1 }
+        }
+    }
+    assert has_ws_range && has_help && has_app && has_resize && has_work
+    assert quit_count == 1
+}

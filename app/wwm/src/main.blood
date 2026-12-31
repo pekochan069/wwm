@@ -68,8 +68,26 @@ priv fn Desktop.sync_tray(d: Desktop) needs { wwm_win32.Win32 } {
         d.state.config.cursor_follows_focus, d.autostart, tip)
 }
 
+priv fn Desktop.show_help(d: Desktop) needs { wwm_win32.Win32 } {
+    let sheet = wwm_core.build_help_sheet(d.state.config)
+    let area = wwm_core.Rect.new(0, 0, 1920, 1080)
+    let dpi: u32 = 96
+    if !d.state.monitors.is_empty() && d.state.current < d.state.workspaces.len() {
+        let m = d.state.workspaces[d.state.current].monitor
+        if m < d.state.monitors.len() {
+            area = d.state.monitors[m].work_area
+            dpi = d.state.monitors[m].dpi
+        }
+    }
+    wwm_win32.Win32.help_show(sheet, area, dpi, d.state.config.bar, d.state.config.corner_preference)
+}
+
 priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.Win32, std.sys.Clock, std.sys.Stdio } {
     if p.quit_requested { d.running = false; return }
+    if p.toggle_help {
+        if wwm_win32.Win32.help_visible() { wwm_win32.Win32.help_hide() }
+        else { d.show_help() }
+    }
     if p.close_window is .Some(id) { wwm_win32.Win32.close_window(id) }
     if p.launch is .Some(spec) {
         if !wwm_win32.Win32.launch(spec) { std.sys.Stdio.eprintln("wwm: failed to launch app") }
@@ -158,6 +176,7 @@ priv fn Desktop.reload(mut d: Desktop, force: bool) needs { std.sys.Fs, std.sys.
     let _ = d.state.reload(move config)
     d.bar_retry_at = 0
     d.refresh()
+    if wwm_win32.Win32.help_visible() { d.show_help() }
 }
 
 priv fn Desktop.dispatch(mut d: Desktop, p: wwm_core.ApplyPlan) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } {
@@ -176,11 +195,12 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
     let id = e.id
     if e.kind == 14 {
         match e.vk {
-            1 | 2 | 7 | 8 => {
+            1 | 2 | 7 | 8 | 9 => {
                 let action: wwm_core.Action = match e.vk {
                     1 => .TogglePause
                     2 => .ToggleAnimation
                     8 => .ToggleCursorFollowsFocus
+                    9 => .ToggleHelp
                     _ => .ToggleCorner
                 }
                 let p = d.state.dispatch_action(action)

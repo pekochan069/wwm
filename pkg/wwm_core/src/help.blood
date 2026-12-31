@@ -1,0 +1,272 @@
+namespace wwm_core
+
+@derive(Eq, Show)
+pub struct HelpItem {
+    pub key: str
+    pub description: str
+}
+
+@derive(Eq, Show)
+pub struct HelpSection {
+    pub title: str
+    pub items: Vec<HelpItem>
+}
+
+@derive(Eq, Show)
+pub struct HelpSheet {
+    pub title: str
+    pub subtitle: str
+    pub sections: Vec<HelpSection>
+}
+
+priv fn vk_name(vk: u32) -> str {
+    match vk {
+        27 => "Esc"
+        13 => "Enter"
+        32 => "Space"
+        37 => "Left"
+        38 => "Up"
+        39 => "Right"
+        40 => "Down"
+        9 => "Tab"
+        8 => "Backspace"
+        46 => "Delete"
+        36 => "Home"
+        35 => "End"
+        33 => "PageUp"
+        34 => "PageDown"
+        0xBF => "/"
+        112 => "F1"
+        113 => "F2"
+        114 => "F3"
+        115 => "F4"
+        116 => "F5"
+        117 => "F6"
+        118 => "F7"
+        119 => "F8"
+        120 => "F9"
+        121 => "F10"
+        122 => "F11"
+        123 => "F12"
+        _ => {
+            if (vk >= 65 && vk <= 90) || (vk >= 48 && vk <= 57) {
+                let b = std.bytes.Bytes.new()
+                b.push_byte(vk.to_u8())
+                return b.to_str() ?? "Key($vk)"
+            }
+            "Key($vk)"
+        }
+    }
+}
+
+priv fn mods_prefix(mods: u32) -> str {
+    let out = ""
+    if (mods & MOD_WIN) != 0 { out.push("Win+") }
+    if (mods & MOD_CTRL) != 0 { out.push("Ctrl+") }
+    if (mods & MOD_ALT) != 0 { out.push("Alt+") }
+    if (mods & MOD_SHIFT) != 0 { out.push("Shift+") }
+    out
+}
+
+pub fn KeyStroke.display(k: KeyStroke) -> str {
+    let out = mods_prefix(k.mods)
+    out.push(vk_name(k.vk))
+    out
+}
+
+priv fn monitor_target_label(t: MonitorTarget) -> str {
+    match t {
+        .Dir(d) => d.name()
+        .Next => "next"
+        .Prev => "prev"
+        .Index(i) => "#$i"
+    }
+}
+
+priv fn flip_target_label(t: FlipTarget) -> str {
+    match t {
+        .Parent => "parent split"
+        .Root => "root split"
+        .Axis(.Horizontal) => "horizontal split"
+        .Axis(.Vertical) => "vertical split"
+    }
+}
+
+pub fn Action.describe(a: Action) -> str {
+    match a {
+        .FocusDir(d) => "Focus ${d.name()}"
+        .MoveDir(d) => "Move window ${d.name()}"
+        .SwapDir(d) => "Swap tile ${d.name()}"
+        .Flip(t) => "Flip ${flip_target_label(t)}"
+        .Resize { dir, delta_px } => "Resize ${dir.name()} ${delta_px}px"
+        .SetSplitAxis(.Horizontal) => "Next split horizontal"
+        .SetSplitAxis(.Vertical) => "Next split vertical"
+        .ToggleSplitAxis => "Toggle next split axis"
+        .CycleLayout => "Cycle layout"
+        .CycleLayoutWorkspace(ws) => "Cycle layout ($ws)"
+        .SetLayout(k) => "Layout: ${k.name()}"
+        .ToggleAnimation => "Toggle animations"
+        .SetAnimation(on) => if on { "Enable animations" } else { "Disable animations" }
+        .ToggleCursorFollowsFocus => "Toggle cursor follows focus"
+        .SetCursorFollowsFocus(on) => if on { "Enable cursor follows focus" } else { "Disable cursor follows focus" }
+        .SetCorner(c) => "Window corners: ${c.name()}"
+        .ToggleCorner => "Toggle square corners"
+        .TogglePause => "Pause / resume tiling"
+        .SetPause(on) => if on { "Pause tiling" } else { "Resume tiling" }
+        .ToggleFloating => "Toggle floating"
+        .ToggleFullscreen => "Toggle fullscreen"
+        .MinimizeFocused => "Minimize window"
+        .CloseFocused => "Close window"
+        .FocusWorkspace(name) => "Workspace $name"
+        .MoveToWorkspace(name) => "Move window to WS $name"
+        .MoveAndFollowWorkspace(name) => "Move & follow WS $name"
+        .FocusMonitor(d) => "Focus monitor ${d.name()}"
+        .MoveWindowToMonitor(d) => "Move window to monitor ${d.name()}"
+        .MoveWorkspaceToMonitor(t) => "Move workspace to monitor ${monitor_target_label(t)}"
+        .BalanceTree => "Balance splits"
+        .EnterMode(m) => "Enter $m mode"
+        .ExitMode => "Exit mode"
+        .ToggleHelp => "Toggle shortcut help"
+        .ReloadConfig => "Reload config"
+        .Reconcile => "Reconcile windows"
+        .Exec(cmd) => "Run $cmd"
+        .Launch(spec) => {
+            if spec.args.is_empty() { "Launch ${spec.command}" }
+            else { "Launch ${spec.command} ${spec.args}" }
+        }
+        .Quit => "Quit wwm"
+    }
+}
+
+priv fn workspace_digit(stroke: KeyStroke, action: Action) -> Option<(u32, u32)> {
+    if stroke.vk < 0x31 || stroke.vk > 0x39 { return .None }
+    let digit = stroke.vk - 0x30
+    let expected = "$digit"
+    match action {
+        .FocusWorkspace(name) if name == expected => .Some((1, digit))
+        .MoveToWorkspace(name) if name == expected => .Some((2, digit))
+        .MoveAndFollowWorkspace(name) if name == expected => .Some((3, digit))
+        _ => .None
+    }
+}
+
+priv fn range_description(kind: u32, start: u32, end: u32) -> str {
+    match kind {
+        1 => "Focus workspace $start..$end"
+        2 => "Move window to WS $start..$end"
+        _ => "Move & follow WS $start..$end"
+    }
+}
+
+priv fn default_section_index(action: Action) -> u64 {
+    match action {
+        .FocusDir(_) | .MoveDir(_) | .SwapDir(_) | .Flip(_) => 0
+        .FocusWorkspace(_) | .MoveToWorkspace(_) | .MoveAndFollowWorkspace(_) => 1
+        .FocusMonitor(_) | .MoveWindowToMonitor(_) | .MoveWorkspaceToMonitor(_) => 2
+        .ToggleFloating | .ToggleFullscreen | .MinimizeFocused | .CloseFocused |
+        .ToggleSplitAxis | .SetSplitAxis(_) | .CycleLayout | .CycleLayoutWorkspace(_) |
+        .SetLayout(_) | .BalanceTree | .Resize { .. } | .EnterMode(_) | .ExitMode => 3
+        .Launch(_) | .Exec(_) => 4
+        _ => 5
+    }
+}
+
+priv fn default_section_title(idx: u64) -> str {
+    match idx {
+        0 => "Focus & Move"
+        1 => "Workspaces"
+        2 => "Monitors"
+        3 => "Window & Layout"
+        4 => "Apps"
+        _ => "System"
+    }
+}
+
+priv fn push_item(mut sections: Vec<HelpSection>, move title: str, move item: HelpItem) {
+    for s in mut sections {
+        if s.title == title {
+            s.items.push(move item)
+            return
+        }
+    }
+    sections.push(HelpSection { title, items: [item] })
+}
+
+pub fn build_help_sheet(config: WmConfig) -> HelpSheet {
+    // Keep only the first effective binding for each (mode, stroke), matching on_key_pressed.
+    let effective: Vec<KeybindConfig> = []
+    for k in config.keybinds {
+        let dup = for prev in effective {
+            if prev.mode == k.mode && prev.stroke == k.stroke { break true }
+        } else { false }
+        if !dup { effective.push(k.clone()) }
+    }
+
+    let help_key = ""
+    for k in effective {
+        if k.mode == "default" && k.action == .ToggleHelp {
+            help_key = k.stroke.display()
+            break
+        }
+    }
+
+    let default_buckets: Vec<Vec<HelpItem>> = [[], [], [], [], [], []]
+    let mode_sections: Vec<HelpSection> = []
+
+    let used: Vec<bool> = []
+    for _ in 0..effective.len() { used.push(false) }
+
+    for i in 0..effective.len() {
+        if used[i] { continue }
+        let k = effective[i]
+        let item = HelpItem { key: k.stroke.display(), description: k.action.describe() }
+        if workspace_digit(k.stroke, k.action) is .Some((kind, start)) {
+            let indices: Vec<u64> = [i]
+            let end = start
+            let next = start + 1
+            while next <= 9 {
+                let found: u64 = effective.len()
+                for j in (i + 1)..effective.len() {
+                    if used[j] || effective[j].mode != k.mode || effective[j].stroke.mods != k.stroke.mods { continue }
+                    if workspace_digit(effective[j].stroke, effective[j].action) is .Some((jk, jd)) {
+                        if jk == kind && jd == next { found = j; break }
+                    }
+                }
+                if found == effective.len() { break }
+                indices.push(found)
+                end = next
+                next += 1
+            }
+            if indices.len() >= 3 {
+                for idx in indices { used[idx] = true }
+                item = HelpItem {
+                    key: "${mods_prefix(k.stroke.mods)}$start..$end"
+                    description: range_description(kind, start, end)
+                }
+            }
+        }
+        used[i] = true
+        if k.mode == "default" {
+            let bucket = default_section_index(k.action)
+            default_buckets[bucket].push(move item)
+        } else {
+            push_item(mut mode_sections, "Mode: ${k.mode}", move item)
+        }
+    }
+
+    let sections: Vec<HelpSection> = []
+    for idx in 0..default_buckets.len() {
+        if !default_buckets[idx].is_empty() {
+            sections.push(HelpSection { title: default_section_title(idx), items: default_buckets[idx].clone() })
+        }
+    }
+    for s in mode_sections { sections.push(s.clone()) }
+
+    let total = effective.len()
+    let close_hint = if help_key.is_empty() { "Esc to close" } else { "Esc or $help_key to close" }
+    HelpSheet {
+        title: "wwm Shortcuts"
+        subtitle: "$total shortcuts  •  $close_hint"
+        sections
+    }
+}

@@ -68,6 +68,39 @@ priv struct FocusPoint {
     y: i32
 }
 
+@repr(C)
+@derive(Copy)
+priv struct RawHelpRow {
+    kind: u32
+    pad: u32
+    key_offset: u64
+    key_len: u64
+    desc_offset: u64
+    desc_len: u64
+}
+
+@repr(C)
+priv struct RawHelpHeader {
+    x: i32
+    y: i32
+    w: i32
+    h: i32
+    dpi: u32
+    bg: u32
+    fg: u32
+    accent: u32
+    muted: u32
+    border: u32
+    corner: u32
+    pad: u32
+    title_offset: u64
+    title_len: u64
+    subtitle_offset: u64
+    subtitle_len: u64
+    font_offset: u64
+    font_len: u64
+}
+
 priv extern service Win32Ffi {
     fn focus_point(l: i32, t: i32, r: i32, b: i32, fl: i32, ft: i32, fr: i32, fb: i32,
         has_frame: u32, @ptr mut out: [FocusPoint]) -> i32 = "wwm_win32_focus_point"
@@ -98,6 +131,9 @@ priv extern service Win32Ffi {
     fn focus(id: u64, warp: u32) -> i32 = "wwm_win32_focus"
     fn minimize_window(id: u64) = "wwm_win32_minimize_window"
     fn close_window(id: u64) = "wwm_win32_close_window"
+    fn help_visible() -> i32 = "wwm_win32_help_visible"
+    fn help_hide() = "wwm_win32_help_hide"
+    fn help_show(@ptr hdr: [RawHelpHeader], rows: [RawHelpRow], text: [u8]) = "wwm_win32_help_show"
     fn launch(cmd: [u8], args: [u8], dir: [u8]) -> i32 = "wwm_win32_launch"
     fn keys(items: [Key]) = "wwm_win32_keys"
     fn start() -> i32 = "wwm_win32_start"
@@ -175,6 +211,9 @@ pub service Win32 default Win32.Live {
     fn focus(id: u64, warp: bool) -> bool
     fn minimize_window(id: u64)
     fn close_window(id: u64)
+    fn help_visible() -> bool
+    fn help_hide()
+    fn help_show(sheet: wwm_core.HelpSheet, work_area: wwm_core.Rect, dpi: u32, bar: wwm_core.BarConfig, corner: wwm_core.CornerPreference)
     fn launch(spec: wwm_core.LaunchSpec) -> bool
     fn sync_keys(keys: Vec<wwm_core.KeybindConfig>, mode: str, paused: bool)
     fn start() -> bool
@@ -288,6 +327,53 @@ pub layer Win32.Live: Win32 needs { Win32Ffi } {
 
     fn close_window(id: u64) {
         Win32Ffi.close_window(id)
+    }
+
+    fn help_visible() -> bool {
+        Win32Ffi.help_visible() != 0
+    }
+
+    fn help_hide() {
+        Win32Ffi.help_hide()
+    }
+
+    fn help_show(sheet: wwm_core.HelpSheet, work_area: wwm_core.Rect, dpi: u32, bar: wwm_core.BarConfig, corner: wwm_core.CornerPreference) {
+        let text = std.bytes.Bytes.new()
+        let title_off = text.len()
+        text.push_str(sheet.title)
+        let title_len = text.len() - title_off
+        let sub_off = text.len()
+        text.push_str(sheet.subtitle)
+        let sub_len = text.len() - sub_off
+        let font_off = text.len()
+        text.push_str(bar.font_family)
+        let font_len = text.len() - font_off
+
+        let rows: Vec<RawHelpRow> = []
+        for sec in sheet.sections {
+            let ko = text.len()
+            text.push_str(sec.title)
+            let kl = text.len() - ko
+            rows.push(RawHelpRow { kind: 0, pad: 0, key_offset: ko, key_len: kl, desc_offset: 0, desc_len: 0 })
+            for item in sec.items {
+                let iko = text.len()
+                text.push_str(item.key)
+                let ikl = text.len() - iko
+                let ido = text.len()
+                text.push_str(item.description)
+                let idl = text.len() - ido
+                rows.push(RawHelpRow { kind: 1, pad: 0, key_offset: iko, key_len: ikl, desc_offset: ido, desc_len: idl })
+            }
+        }
+        let hdr: Vec<RawHelpHeader> = [RawHelpHeader {
+            x: work_area.x, y: work_area.y, w: work_area.w, h: work_area.h, dpi,
+            bg: bar.bg_color, fg: bar.fg_color, accent: bar.accent_color, muted: bar.muted_color, border: bar.border_color,
+            corner: corner.to_dwm_u32(), pad: 0,
+            title_offset: title_off, title_len,
+            subtitle_offset: sub_off, subtitle_len: sub_len,
+            font_offset: font_off, font_len
+        }]
+        Win32Ffi.help_show(hdr, rows, text)
     }
 
     fn launch(spec: wwm_core.LaunchSpec) -> bool {

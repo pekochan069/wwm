@@ -399,6 +399,7 @@ pub enum Action {
     BalanceTree
     EnterMode(str)
     ExitMode
+    ToggleHelp
     ReloadConfig
     Reconcile
     Exec(str)
@@ -460,6 +461,7 @@ pub struct ApplyPlan {
     pub minimize_window: Option<u64>
     pub close_window: Option<u64>
     pub launch: Option<LaunchSpec>
+    pub toggle_help: bool
     pub reconcile_requested: bool
     pub reload_requested: bool
     pub quit_requested: bool
@@ -473,6 +475,7 @@ pub fn ApplyPlan.empty() -> ApplyPlan {
         minimize_window: .None
         close_window: .None
         launch: .None
+        toggle_help: false
         reconcile_requested: false
         reload_requested: false
         quit_requested: false

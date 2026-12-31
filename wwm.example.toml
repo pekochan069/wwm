@@ -279,6 +279,10 @@ key = "l"
 action = "resize right 40"
 
 [[keybind]]
+key = "alt+shift+/"
+action = "toggle-help"
+
+[[keybind]]
 key = "alt+shift+r"
 action = "reload"
 

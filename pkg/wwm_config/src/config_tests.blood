@@ -313,3 +313,19 @@ test "minimize action and default shortcut match starter and example" {
         }
     }
 }
+
+test "help action slash key and default shortcut match starter and example" {
+    assert parse_key("alt+shift+/") == .Some(wwm_core.KeyStroke { mods: 5, vk: 0xBF })
+    assert parse_key("alt+shift+slash") == .Some(wwm_core.KeyStroke { mods: 5, vk: 0xBF })
+    assert parse_action("toggle-help") == .Some(.ToggleHelp)
+    assert parse_action("help") == .Some(.ToggleHelp)
+    assert parse_action("help extra").is_none()
+    provide { std.sys.Host } {
+        let example = std.sys.Fs.read_text("wwm.example.toml")?
+        for c in [wwm_core.WmConfig.default_config(), parse(default_toml())?, parse(example)?] {
+            assert c.keybinds.contains(wwm_core.KeybindConfig {
+                mode: "default", stroke: wwm_core.KeyStroke { mods: 5, vk: 0xBF }, action: .ToggleHelp
+            })
+        }
+    }
+}
