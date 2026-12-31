@@ -65,11 +65,13 @@ Gaps and padding use 96-DPI logical pixels. The parser supports the tables and o
 
 By default, the primary monitor starts on workspace 1. Secondary monitors start on workspaces 2, 3 and so on from left to right. Monitor indices still start at 0 on the left. To pin a workspace to the leftmost monitor, set `bind_monitor = 0` in its `[[workspace]]` entry.
 
-An empty, unpinned workspace opens on the current monitor when you switch to it or move a window there, even if another monitor was showing it. Workspaces with windows stay on their monitor. Leaving an empty workspace resets layout overrides unless `keep_alive` is true.
+An active workspace stays on its monitor even when empty. If workspace 2 is visible on another monitor, `Alt+2` focuses it there and `Alt+Shift+2` moves the focused window there and follows it. Moving a window without following it or targeting a workspace with a window rule also leaves the workspace in place. Workspaces with windows stay on their monitor.
+
+When a workspace becomes both empty and inactive, it resets its layout overrides and releases its monitor assignment. Pinned workspaces and those reserved for a disconnected monitor keep their assignment. With `keep_alive = true`, a workspace keeps both its assignment and its layout overrides while inactive. An unassigned workspace opens on the current monitor when you switch to it or send a window there. A window rule uses the monitor where the window opens.
 
 Use `move-workspace-monitor <left|right|up|down|next|prev|INDEX>` in a keybind or run `wwmctl dispatch move-workspace-monitor next`. Directions also accept `h`, `l`, `k` and `j` for left, right, up and down. `next` and `prev` wrap around. Numeric indices run from 0 to 63.
 
-Focus follows the workspace and its windows. The destination's previous workspace stays there, inactive. The original monitor activates a remaining workspace, preferring one with windows. If none remain, it takes an unassigned workspace. If none are available, the monitors swap active workspaces. An invalid target or the current monitor leaves everything in place.
+Focus follows the workspace and its windows. The destination's previous workspace becomes inactive. The original monitor activates a remaining workspace, preferring one with windows. If none remain, it takes an unassigned workspace. If none are available, the monitors swap active workspaces. An invalid target or the current monitor leaves everything in place.
 
 ## App shortcuts
 

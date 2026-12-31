@@ -1217,6 +1217,27 @@ priv fn dual_state() -> WmState {
     s
 }
 
+test "focusing an active empty workspace on another monitor keeps it there" {
+    for follow in [false, true] {
+        let s = dual_state()
+        if follow { let _ = s.on_window_shown(WindowInfo.default_normal(17, "A", "app", 1)) }
+        let mods = if follow { MOD_ALT | MOD_SHIFT } else { MOD_ALT }
+        let p = s.on_key_pressed(KeyStroke { mods, vk: 0x32 })
+        assert s.current == 1
+        assert s.workspaces[1].active && s.workspaces[1].monitor == 1
+        assert s.workspaces[0].active && s.workspaces[0].monitor == 0
+        assert !s.workspaces[2].active && s.workspaces[2].home.is_empty()
+        if follow {
+            assert s.windows[0].ws == 1 && s.workspaces[1].focus() == 17
+            assert p.placements[0].visible && p.placements[0].visible_rect.x >= 1600
+        }
+        let rev = s.revision
+        let _ = s.dispatch_action(.FocusWorkspace("2"))
+        if !follow { let _ = s.reconcile([]) }
+        assert s.revision == rev
+    }
+}
+
 test "remote replacement reserves an empty workspace for reconnect" {
     let c = WmConfig.default_config()
     c.workspaces = c.workspaces.slice(0, 3)
@@ -1226,7 +1247,13 @@ test "remote replacement reserves an empty workspace for reconnect" {
     let _ = s.on_monitors_changed(screens.slice(0, 2))
     assert s.current == 0 && s.workspaces[2].resume_active
     let _ = s.dispatch_action(.FocusWorkspace("2"))
-    assert s.workspaces[1].monitor == 0 && s.workspaces[1].active
+    assert s.current == 1 && s.workspaces[1].monitor == 1 && s.workspaces[1].active
+    assert s.workspaces[0].active && !s.workspaces[2].active
+    assert s.workspaces[2].home == "display3" && s.workspaces[2].resume_active
+    let _ = s.dispatch_action(.FocusMonitor(.Left))
+    let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Dir(.Right)))
+    assert s.current == 0 && s.workspaces[0].monitor == 1
+    assert s.workspaces[2].active && s.workspaces[2].monitor == 0
     assert s.workspaces[2].home == "display3"
     assert s.workspaces[2].resume_active
     let _ = s.on_monitors_changed(screens)
@@ -1263,7 +1290,7 @@ test "unpinning a hidden fallback workspace keeps its window hidden on hotplug" 
     assert p.placements[0].window_id == 2 && !p.placements[0].visible
 }
 
-test "pulling an empty workspace preserves a disconnected replacement home" {
+test "moving a workspace preserves a disconnected replacement home" {
     let c = WmConfig.default_config()
     c.workspaces[8].bind_monitor = .Some(2)
     let s = WmState.new(move c)
@@ -1273,7 +1300,8 @@ test "pulling an empty workspace preserves a disconnected replacement home" {
     let _ = s.dispatch_action(.FocusMonitor(.Right))
     let _ = s.on_monitors_changed(screens.slice(0, 2))
     assert s.current == 1 && s.workspaces[0].active && !s.workspaces[8].active
-    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    let _ = s.dispatch_action(.FocusMonitor(.Left))
+    let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Dir(.Right)))
     assert s.workspaces[8].active && s.workspaces[8].monitor == 0
     assert s.workspaces[8].home == "display3"
     assert s.workspaces[8].resume_active
@@ -1313,23 +1341,48 @@ test "unavailable pin stays active when focus is on another monitor" {
     assert s.current == 1 && s.workspaces[1].active
 }
 
-test "empty pull reuses a remote empty workspace before generating a display workspace" {
-    for count in 2..=3 {
-        let c = WmConfig.default_config()
-        c.workspaces = c.workspaces.slice(0, count)
-        let s = WmState.new(move c)
-        let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
-        let _ = s.dispatch_action(.FocusMonitor(.Right))
-        if count == 3 {
-            let _ = s.dispatch_action(.FocusWorkspace("3"))
-            let _ = s.dispatch_action(.FocusWorkspace("2"))
-            assert !s.workspaces[2].active && s.workspaces[2].home == "display2"
+test "leaving or emptying a transient workspace releases its monitor home" {
+    let s = dual_state()
+    let _ = s.dispatch_action(.FocusWorkspace("6"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(16, "main", "app", 1))
+    let _ = s.dispatch_action(.FocusWorkspace("4"))
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    assert s.workspaces[3].home.is_empty()
+    let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Dir(.Right)))
+    assert s.workspaces[5].active && s.workspaces[5].monitor == 0 && !s.workspaces[3].active
+    let _ = s.on_key_pressed(KeyStroke { mods: MOD_ALT, vk: 0x34 })
+    assert s.current == 3 && s.workspaces[3].monitor == 1
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    assert s.workspaces[3].home.is_empty() && s.workspaces[3].monitor == 0
+
+    for event in ["destroy", "reconcile", "transfer"] {
+        let state = dual_state()
+        let _ = state.dispatch_action(.FocusWorkspace("5"))
+        let w = WindowInfo.default_normal(15, "A", "app", 1)
+        let _ = state.on_window_shown(w)
+        let _ = state.on_window_shown(WindowInfo.default_normal(16, "B", "app", 1))
+        let _ = state.dispatch_action(.SetLayout(.MasterStack))
+        let _ = state.dispatch_action(.Resize { dir: .Right, delta_px: 40 })
+        let _ = state.on_window_destroyed(16)
+        let _ = state.dispatch_action(.SetSplitAxis(.Vertical))
+        let _ = state.dispatch_action(.FocusWorkspace("1"))
+        assert state.workspaces[4].home == "display1" && !state.workspaces[4].active
+        assert state.workspaces[4].master_ratio != state.config.master_ratio_permille
+        if event == "destroy" { let _ = state.on_window_destroyed(15) }
+        else if event == "reconcile" { let _ = state.reconcile([]) }
+        else {
+            w.rect = Rect.new(1700, 100, 400, 400)
+            w.monitor_id = 2
+            let _ = state.on_window_moved_sized(w)
+            assert state.windows[0].ws == 1
         }
-        let _ = s.dispatch_action(.FocusWorkspace("1"))
-        assert s.current == 0 && s.workspaces[0].active && s.workspaces[0].monitor == 1
-        assert s.workspaces.len() == 3 && !s.workspaces[1].active
-        assert s.workspaces[2].name == (if count == 3 { "3" } else { "display-1" })
-        assert s.workspaces[2].active && s.workspaces[2].monitor == 0 && s.workspaces[2].home == "display1"
+        assert state.workspaces[4].home.is_empty()
+        assert state.workspaces[4].layout == state.config.default_layout
+        assert state.workspaces[4].master_ratio == state.config.master_ratio_permille
+        assert state.workspaces[4].tree.pending.is_none()
+        let _ = state.dispatch_action(.FocusMonitor(.Right))
+        let _ = state.on_key_pressed(KeyStroke { mods: MOD_ALT, vk: 0x35 })
+        assert state.current == 4 && state.workspaces[4].monitor == 1
     }
 }
 
@@ -1344,7 +1397,7 @@ test "move and follow from two keeps eight on the submonitor" {
     assert p.placements[0].visible && p.placements[0].visible_rect.x >= 1600
 }
 
-test "pulling emptied eight restores the primary occupied workspace" {
+test "only inactive emptied eight moves to the requesting monitor" {
     for active in [false, true] {
         for follow in [false, true] {
             let s = dual_state()
@@ -1357,26 +1410,33 @@ test "pulling emptied eight restores the primary occupied workspace" {
             if !active { let _ = s.dispatch_action(.FocusWorkspace("4")) }
             let _ = s.dispatch_action(.FocusMonitor(.Right))
             assert s.current == 1 && s.windows[1].ws == 1 && s.workspaces[7].active == active
+            assert s.workspaces[7].home.is_empty() == !active
             if follow { let _ = s.dispatch_action(.MoveAndFollowWorkspace("8")) }
             else { let _ = s.dispatch_action(.FocusWorkspace("8")) }
-            assert s.current == 7 && s.workspaces[7].monitor == 1 && s.workspaces[7].active
-            assert s.workspaces[3].active && s.workspaces[3].monitor == 0 && !s.workspaces[0].active
+            assert s.current == 7 && s.workspaces[7].active
+            assert s.workspaces[7].monitor == (if active { 0 } else { 1 })
+            assert s.workspaces[1].active == active
+            assert s.workspaces[3].active == !active && s.workspaces[3].monitor == 0 && !s.workspaces[0].active
             assert s.workspaces[7].focus() == (if follow { 11 } else { 0 })
         }
     }
 }
 
 test "move without follow pulls only with a focused window" {
-    let s = dual_state()
-    let _ = s.dispatch_action(.FocusWorkspace("8"))
-    let _ = s.dispatch_action(.FocusMonitor(.Right))
-    let rev = s.revision
-    let _ = s.dispatch_action(.MoveToWorkspace("8"))
-    assert s.revision == rev && s.workspaces[7].active && s.workspaces[7].monitor == 0
-    let _ = s.on_window_shown(WindowInfo.default_normal(18, "A", "app", 2))
-    let _ = s.dispatch_action(.MoveToWorkspace("8"))
-    assert s.windows[0].ws == 7 && s.workspaces[7].monitor == 1
-    assert s.current == 1 && !s.workspaces[7].active && s.workspaces[0].active
+    for active in [false, true] {
+        let s = dual_state()
+        let _ = s.dispatch_action(.FocusWorkspace("8"))
+        if !active { let _ = s.dispatch_action(.FocusWorkspace("1")) }
+        let _ = s.dispatch_action(.FocusMonitor(.Right))
+        let rev = s.revision
+        let _ = s.dispatch_action(.MoveToWorkspace("8"))
+        assert s.revision == rev && s.workspaces[7].active == active && s.workspaces[7].monitor == 0
+        assert s.workspaces[7].home.is_empty() == !active
+        let _ = s.on_window_shown(WindowInfo.default_normal(18, "A", "app", 2))
+        let _ = s.dispatch_action(.MoveToWorkspace("8"))
+        assert s.windows[0].ws == 7 && s.workspaces[7].monitor == (if active { 0 } else { 1 })
+        assert s.current == 1 && s.workspaces[7].active == active && s.workspaces[0].active == !active
+    }
 }
 
 test "pinned and occupied eight stay on main across unpinning" {
@@ -1401,18 +1461,23 @@ test "pinned and occupied eight stay on main across unpinning" {
     assert s.windows[1].ws == 7 && s.workspaces[7].monitor == 0 && s.workspaces[7].focus() == 20
 }
 
-test "rule targets pull empty workspaces to the opening monitor" {
-    let s = dual_state()
-    let c = s.config.clone()
-    let r = WindowRule.empty("editor")
-    r.exe = .Some("edit.exe")
-    r.workspace = .Some("1")
-    c.rules.push(r)
-    let _ = s.reload(move c)
-    let _ = s.on_window_shown(WindowInfo.default_normal(21, "editor", "edit.exe", 2))
-    assert s.windows[0].ws == 0 && s.workspaces[0].monitor == 1
-    assert s.workspaces[2].active && s.workspaces[2].home == "display1"
-    assert s.current == 2 && s.workspaces[1].active
+test "rule targets pull only inactive empty workspaces to the opening monitor" {
+    for active in [false, true] {
+        let s = dual_state()
+        let c = s.config.clone()
+        let r = WindowRule.empty("editor")
+        r.exe = .Some("edit.exe")
+        r.workspace = if active { .Some("1") } else { .Some("8") }
+        c.rules.push(r)
+        let _ = s.reload(move c)
+        let _ = s.dispatch_action(.FocusWorkspace("8"))
+        let _ = s.dispatch_action(.FocusWorkspace("1"))
+        let _ = s.on_window_shown(WindowInfo.default_normal(21, "editor", "edit.exe", 2))
+        if active { assert s.windows[0].ws == 0 && s.workspaces[0].monitor == 0 }
+        else { assert s.windows[0].ws == 7 && s.workspaces[7].monitor == 1 }
+        assert !s.workspaces[2].active && s.workspaces[2].home.is_empty()
+        assert s.current == 0 && s.workspaces[0].active && s.workspaces[1].active
+    }
 }
 
 test "corner changes publish once and respect window overrides" {
