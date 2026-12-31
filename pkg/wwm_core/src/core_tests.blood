@@ -1289,6 +1289,47 @@ test "persistent empty workspaces keep their first monitor assignment" {
     assert s.workspaces[4].monitor == 1 && s.workspaces[4].home == "display2"
 }
 
+test "disabling keep alive on reload releases an empty secondary workspace" {
+    let c = WmConfig.default_config()
+    c.workspaces[3].keep_alive = true
+    let s = WmState.new(move c)
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    let _ = s.dispatch_action(.FocusWorkspace("4"))
+    let _ = s.dispatch_action(.SetLayout(.Monocle))
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    assert !s.workspaces[3].active && s.workspaces[3].home == "display2"
+    assert s.workspaces[3].monitor == 1 && s.workspaces[3].layout == .Monocle
+
+    let _ = s.reload(WmConfig.default_config())
+    assert !s.workspaces[3].keep_alive
+    assert s.workspaces[3].home.is_empty()
+    assert s.workspaces[3].monitor == 0
+    assert s.workspaces[3].layout == s.config.default_layout
+    let rev = s.revision
+    let _ = s.reload(WmConfig.default_config())
+    assert s.revision == rev
+
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    let _ = s.dispatch_action(.FocusWorkspace("4"))
+    assert s.current == 3 && s.workspaces[3].monitor == 0
+    assert s.workspaces[3].layout == .Tree
+}
+
+test "focusing an empty reserved workspace preserves its home for reconnect" {
+    let s = dual_state()
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    assert s.workspaces[1].home == "display2" && s.workspaces[1].resume_active
+
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    assert s.current == 1 && s.workspaces[1].active && s.workspaces[1].monitor == 0
+    assert s.workspaces[1].home == "display2"
+    assert s.workspaces[1].resume_active
+
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    assert s.workspaces[1].monitor == 1 && s.workspaces[1].active
+}
+
 test "remote replacement reserves an empty workspace for reconnect" {
     let c = WmConfig.default_config()
     c.workspaces = c.workspaces.slice(0, 3)

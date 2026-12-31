@@ -126,6 +126,7 @@ pub fn WmState.reload(mut s: WmState, move config: WmConfig) -> ApplyPlan {
         s.reset_transient_workspaces()
         return s.plan()
     }
+    s.reset_transient_workspaces()
     p
 }
 
@@ -284,7 +285,7 @@ priv fn WmState.resolve_workspace(mut s: WmState, name: str, m: u64) -> u64 {
     let dest = s.ensure(name)
     let ws = s.workspaces[dest]
     if !ws.home.is_empty() && ws.monitor == m && ws.home == s.monitors[m].name { return dest }
-    if ws.bind_monitor.is_some() || ws.active || s.occupied(dest) || (ws.keep_alive && !ws.home.is_empty()) { return dest }
+    if ws.bind_monitor.is_some() || ws.active || ws.resume_active || s.occupied(dest) || (ws.keep_alive && !ws.home.is_empty()) { return dest }
     s.assign_home(dest, m)
     s.revision += 1
     dest
