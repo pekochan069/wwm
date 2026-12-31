@@ -52,6 +52,7 @@ Quit from the tray, press Alt+Shift+E or use `wwmctl dispatch quit`. Normal shut
 | Alt + Space | Cycle layouts |
 | Alt + Shift + Space | Toggle floating |
 | Alt + F | Toggle fullscreen |
+| Alt + M | Minimize focused window |
 | Alt + R then H/J/K/L | Resize a tree split. Escape or Enter exits resize mode |
 | Alt + Shift + A | Toggle animations |
 | Alt + Shift + P | Pause or resume tiling |

@@ -293,13 +293,14 @@ priv fn default_keybinds() -> Vec<KeybindConfig> {
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x58, .Flip(.Axis(.Horizontal))))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x59, .Flip(.Axis(.Vertical))))
 
-    // Split, layout, floating, fullscreen, close
+    // Split, layout, floating, fullscreen, minimize, close
     binds.push(kb("default", MOD_ALT, 0x56, .ToggleSplitAxis))
     binds.push(kb("default", MOD_ALT, 0x20, .CycleLayout))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x41, .ToggleAnimation))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x50, .TogglePause))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x20, .ToggleFloating))
     binds.push(kb("default", MOD_ALT, 0x46, .ToggleFullscreen))
+    binds.push(kb("default", MOD_ALT, 0x4D, .MinimizeFocused))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x51, .CloseFocused))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x42, .BalanceTree))
 

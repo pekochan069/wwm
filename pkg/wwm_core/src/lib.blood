@@ -388,6 +388,7 @@ pub enum Action {
     SetPause(bool)
     ToggleFloating
     ToggleFullscreen
+    MinimizeFocused
     CloseFocused
     FocusWorkspace(str)
     MoveToWorkspace(str)
@@ -456,6 +457,7 @@ pub struct ApplyPlan {
     pub placements: Vec<WindowPlacement>
     pub focus_window: Option<u64>
     pub border: Option<BorderTarget>
+    pub minimize_window: Option<u64>
     pub close_window: Option<u64>
     pub launch: Option<LaunchSpec>
     pub reconcile_requested: bool
@@ -468,6 +470,7 @@ pub fn ApplyPlan.empty() -> ApplyPlan {
         placements: []
         focus_window: .None
         border: .None
+        minimize_window: .None
         close_window: .None
         launch: .None
         reconcile_requested: false

@@ -233,6 +233,10 @@ key = "alt+f"
 action = "toggle-fullscreen"
 
 [[keybind]]
+key = "alt+m"
+action = "minimize"
+
+[[keybind]]
 key = "alt+shift+q"
 action = "close"
 

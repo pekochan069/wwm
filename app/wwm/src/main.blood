@@ -114,6 +114,7 @@ priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.W
     d.border = p.border
     if p.focus_window.is_some() { d.pointer.pending_warp = .None }
     d.frame(now)
+    if p.minimize_window is .Some(id) { wwm_win32.Win32.minimize_window(id) }
     if p.focus_window is .Some(id) {
         let warp = d.pointer.request(id, c.cursor_follows_focus, d.animator)
         let warped = wwm_win32.Win32.focus(id, warp)

@@ -96,6 +96,7 @@ priv extern service Win32Ffi {
     fn hide_border() = "wwm_win32_hide_border"
     fn warp_cursor(id: u64) -> i32 = "wwm_win32_warp_cursor"
     fn focus(id: u64, warp: u32) -> i32 = "wwm_win32_focus"
+    fn minimize_window(id: u64) = "wwm_win32_minimize_window"
     fn close_window(id: u64) = "wwm_win32_close_window"
     fn launch(cmd: [u8], args: [u8], dir: [u8]) -> i32 = "wwm_win32_launch"
     fn keys(items: [Key]) = "wwm_win32_keys"
@@ -172,6 +173,7 @@ pub service Win32 default Win32.Live {
     fn border(target: Option<wwm_core.BorderTarget>)
     fn warp_cursor(id: u64) -> bool
     fn focus(id: u64, warp: bool) -> bool
+    fn minimize_window(id: u64)
     fn close_window(id: u64)
     fn launch(spec: wwm_core.LaunchSpec) -> bool
     fn sync_keys(keys: Vec<wwm_core.KeybindConfig>, mode: str, paused: bool)
@@ -278,6 +280,10 @@ pub layer Win32.Live: Win32 needs { Win32Ffi } {
     }
     fn focus(id: u64, warp: bool) -> bool {
         Win32Ffi.focus(id, flag(warp)) != 0
+    }
+
+    fn minimize_window(id: u64) {
+        Win32Ffi.minimize_window(id)
     }
 
     fn close_window(id: u64) {

@@ -1819,3 +1819,18 @@ test "directional move ignores empty workspaces and outer edges" {
     assert s.current == 0 && s.windows[0].ws == 0
     assert s.revision == rev && s.drain_events().is_empty()
 }
+
+test "minimize action targets the focused window and respects empty or paused state" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    assert s.dispatch_action(.MinimizeFocused).minimize_window.is_none()
+    let _ = s.on_window_shown(WindowInfo.default_normal(11, "A", "app", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(12, "B", "app", 1))
+    let key = KeyStroke { mods: MOD_ALT, vk: 0x4D }
+    assert s.on_key_pressed(key).minimize_window == .Some(12)
+    let _ = s.dispatch_action(.ToggleFullscreen)
+    assert s.dispatch_action(.MinimizeFocused).minimize_window == .Some(12)
+    let _ = s.dispatch_action(.SetPause(true))
+    assert s.on_key_pressed(key).minimize_window.is_none()
+    assert s.dispatch_action(.MinimizeFocused).minimize_window.is_none()
+}

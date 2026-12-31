@@ -859,6 +859,12 @@ int wwm_win32_focus(Id id, unsigned warp) {
   return warp && wwm_win32_warp_cursor(id);
 }
 
+void wwm_win32_minimize_window(Id id) {
+  HWND h = hwnd(id);
+  if (IsWindow(h) && !IsIconic(h))
+    ShowWindowAsync(h, SW_MINIMIZE);
+}
+
 void wwm_win32_close_window(Id id) { PostMessageW(hwnd(id), WM_CLOSE, 0, 0); }
 
 #define MAX_LAUNCH_WORKERS 16

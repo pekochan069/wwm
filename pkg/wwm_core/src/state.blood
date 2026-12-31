@@ -721,6 +721,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
         .Reconcile => p.reconcile_requested = true
         .Launch(spec) => p.launch = .Some(spec.clone())
         .Exec(cmd) => p.launch = .Some(LaunchSpec { command: cmd.clone(), args: "", dir: "" })
+        .MinimizeFocused => { if id != 0 { p.minimize_window = .Some(id) } }
         .CloseFocused => { if id != 0 { p.close_window = .Some(id) } }
         .EnterMode(mode) => s.set_mode(mode)
         .ExitMode => s.set_mode("default")
@@ -825,6 +826,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
     layout.quit_requested = p.quit_requested
     layout.reload_requested = p.reload_requested
     layout.reconcile_requested = p.reconcile_requested
+    layout.minimize_window = p.minimize_window
     layout.close_window = p.close_window
     layout.launch = p.launch
     if next != 0 && (next != id || s.current != j || s.workspaces[s.current].monitor != m || action == .ToggleFullscreen) { layout.focus_window = .Some(next) }

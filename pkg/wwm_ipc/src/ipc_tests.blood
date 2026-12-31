@@ -245,3 +245,9 @@ test "corner commands route directly and through dispatch" {
         }
     }
 }
+
+test "dispatch routes minimize" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    assert route(s, request_line("dispatch minimize")).action == .Some(.MinimizeFocused)
+    assert route(s, request_line("dispatch minimize extra")).action.is_none()
+}
