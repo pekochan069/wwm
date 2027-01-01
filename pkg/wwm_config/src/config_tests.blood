@@ -354,3 +354,23 @@ test "help action slash key and default shortcut match starter and example" {
         }
     }
 }
+
+test "previous workspace actions take no arguments" {
+    for cmd in ["workspace-back", "previous-workspace"] {
+        assert parse_action(cmd) == .Some(.FocusPreviousWorkspace)
+        assert parse_action("$cmd extra").is_none()
+    }
+}
+
+test "workspace back and forth accepts booleans and defaults on in both starters" {
+    assert !parse("[general]\nworkspace_back_and_forth = false")?.workspace_back_and_forth
+    assert app_error_line("[general]\nworkspace_back_and_forth = 1") == 2
+    assert wwm_core.WmConfig.default_config().workspace_back_and_forth
+    provide { std.sys.Host } {
+        let example = std.sys.Fs.read_text("wwm.example.toml")?
+        for source in [default_toml(), example] {
+            assert source.contains("workspace_back_and_forth = true")
+            assert parse(source)?.workspace_back_and_forth
+        }
+    }
+}

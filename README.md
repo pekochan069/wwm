@@ -70,6 +70,10 @@ Gaps and padding use 96-DPI logical pixels. The parser supports the tables and o
 
 By default, the primary monitor starts on workspace 1. Secondary monitors start on workspaces 2, 3 and so on from left to right. Monitor indices still start at 0 on the left. To pin a workspace to the leftmost monitor, set `bind_monitor = 0` in its `[[workspace]]` entry.
 
+Press the current workspace shortcut again to return to the previous workspace. For example, starting on workspace 1, press `Alt+3` twice to visit workspace 3 and return to 1. If the previous workspace is visible on another monitor, focus returns there and both monitors keep their active workspaces.
+
+This shortcut behavior defaults to `workspace_back_and_forth = true` in `[general]`. Set it to `false` to disable it. The `workspace-back` action (alias `previous-workspace`) works either way, in a keybind or with `wwmctl workspace-back`.
+
 An active workspace stays on its monitor even when empty. If workspace 2 is visible on another monitor, `Alt+2` focuses it there and `Alt+Shift+2` moves the focused window there and follows it. Moving a window without following it or targeting a workspace with a window rule also leaves the workspace in place. Workspaces with windows stay on their monitor.
 
 When a workspace becomes both empty and inactive, it resets its layout overrides and releases its monitor assignment. Pinned workspaces and those reserved for a disconnected monitor keep their assignment. With `keep_alive = true`, a workspace keeps both its assignment and its layout overrides while inactive. An unassigned workspace opens on the current monitor when you switch to it or send a window there. A window rule uses the monitor where the window opens.

@@ -1310,6 +1310,7 @@ test "focusing an active empty workspace on another monitor keeps it there" {
             assert s.windows[0].ws == 1 && s.workspaces[1].focus() == 17
             assert p.placements[0].visible && p.placements[0].visible_rect.x >= 1600
         }
+        s.config.workspace_back_and_forth = false
         let rev = s.revision
         let _ = s.dispatch_action(.FocusWorkspace("2"))
         if !follow { let _ = s.reconcile([]) }
@@ -1943,4 +1944,48 @@ test "help sheet formats keys compacts workspace runs and includes apps and mode
     }
     assert has_ws_range && has_help && has_app && has_resize && has_work
     assert quit_count == 1
+}
+
+test "reselecting a workspace toggles focus without disturbing the other monitor" {
+    let s = dual_state()
+    let _ = s.dispatch_action(.FocusWorkspace("3"))
+    assert s.current == 2
+    let _ = s.dispatch_action(.FocusWorkspace("3"))
+    assert s.current == 0 && s.workspaces[0].active
+    assert s.workspaces[1].active && s.workspaces[1].monitor == 1
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    assert s.current == 2 && s.workspaces[2].active
+    assert s.workspaces[1].active && s.workspaces[1].monitor == 1
+}
+
+test "previous workspace restores focus across monitors and leaves both active" {
+    let s = dual_state()
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    assert s.current == 1
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    assert s.current == 0
+    assert s.workspaces[0].active && s.workspaces[0].monitor == 0
+    assert s.workspaces[1].active && s.workspaces[1].monitor == 1
+    assert s.json("state").contains("\"previous_workspace\":\"2\"")
+}
+
+test "previous workspace works explicitly when repeated focus is disabled" {
+    let s = dual_state()
+    s.config.workspace_back_and_forth = false
+    let _ = s.dispatch_action(.FocusWorkspace("3"))
+    let _ = s.dispatch_action(.FocusWorkspace("3"))
+    assert s.current == 2
+    let _ = s.dispatch_action(.FocusPreviousWorkspace)
+    assert s.current == 0
+}
+
+test "previous workspace is a no-op without history or when the destination is missing" {
+    let s = dual_state()
+    let rev = s.revision
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    let _ = s.dispatch_action(.FocusPreviousWorkspace)
+    assert s.current == 0 && s.revision == rev && s.previous_workspace.is_none()
+    s.previous_workspace = .Some("missing")
+    let _ = s.dispatch_action(.FocusPreviousWorkspace)
+    assert s.current == 0 && s.revision == rev && s.workspaces.len() == 9
 }

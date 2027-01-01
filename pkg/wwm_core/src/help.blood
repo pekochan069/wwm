@@ -120,6 +120,7 @@ pub fn Action.describe(a: Action) -> str {
         .MinimizeFocused => "Minimize window"
         .CloseFocused => "Close window"
         .FocusWorkspace(name) => "Workspace $name"
+        .FocusPreviousWorkspace => "Previous workspace"
         .MoveToWorkspace(name) => "Move window to WS $name"
         .MoveAndFollowWorkspace(name) => "Move & follow WS $name"
         .FocusMonitor(d) => "Focus monitor ${d.name()}"
@@ -164,7 +165,7 @@ priv fn default_section_index(action: Action) -> u64 {
     match action {
         .CycleApp { .. } => 0
         .FocusDir(_) | .MoveDir(_) | .SwapDir(_) | .Flip(_) => 0
-        .FocusWorkspace(_) | .MoveToWorkspace(_) | .MoveAndFollowWorkspace(_) => 1
+        .FocusWorkspace(_) | .FocusPreviousWorkspace | .MoveToWorkspace(_) | .MoveAndFollowWorkspace(_) => 1
         .FocusMonitor(_) | .MoveWindowToMonitor(_) | .MoveWorkspaceToMonitor(_) => 2
         .ToggleFloating | .ToggleFullscreen | .MinimizeFocused | .CloseFocused |
         .ToggleSplitAxis | .SetSplitAxis(_) | .CycleLayout | .CycleLayoutWorkspace(_) |
