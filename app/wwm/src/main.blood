@@ -151,6 +151,13 @@ priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.W
         d.sync_tray()
         return
     }
+    if d.dragging_id != 0 {
+        let i = d.state.index(d.dragging_id)
+        if i < d.state.windows.len() && !d.state.windows[i].floating {
+            let rect = d.state.windows[i].info.rect
+            d.preview_drag(rect)
+        } else { d.clear_drag() }
+    }
     let current = d.state.current
     let monitor = d.state.workspaces[current].monitor
     let direction: i32 = 0
@@ -253,6 +260,8 @@ priv fn drop_point(rect: wwm_core.Rect) -> (i32, i32) needs { wwm_win32.Win32 } 
 }
 
 priv fn Desktop.preview_drag(mut d: Desktop, rect: wwm_core.Rect) needs { wwm_win32.Win32 } {
+    let .Some(start) = d.drag_start_rect else { wwm_win32.Win32.drag_preview_hide(); return }
+    if !wwm_core.is_drag_move(start, rect) { wwm_win32.Win32.drag_preview_hide(); return }
     let (x, y) = drop_point(rect)
     if d.state.drag_preview(d.dragging_id, x, y) is .Some(preview) {
         let mon = d.state.monitors[d.state.workspaces[preview.workspace].monitor]
@@ -346,9 +355,7 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
     if e.kind == 7 || e.kind == 10 {
         if known {
             if e.kind == 7 && d.dragging_id == id && !d.state.windows[i].floating {
-                if start is .Some(r) && wwm_core.is_drag_move(r, info.rect) {
-                    d.preview_drag(info.rect)
-                } else { wwm_win32.Win32.drag_preview_hide() }
+                d.preview_drag(info.rect)
             }
             d.state.on_window_title_changed(id, info.title)
             d.state.windows[i].info.rect = info.rect
@@ -665,4 +672,63 @@ test "scratchpad timeout permits retry at fifteen seconds" {
     assert d.state.scratchpads[0].phase == .Absent
     assert d.pending_launches.is_empty()
     assert d.state.dispatch_action(.ToggleScratchpad("term")).launch.is_some()
+}
+
+priv layer PreviewDesktop: wwm_win32.Win32 needs { std.sys.Stdio } {
+    fn border_at(target: Option<wwm_core.BorderTarget>) {}
+    fn hide_console() {}
+    fn is_running() -> bool { false }
+    fn recover_default() -> i32 { 0 }
+    fn spawn_background(config_path: str, explicit_config: bool) -> i32 { 0 }
+    fn bar_start(port: u16, config_path: str, explicit_config: bool) -> bool { false }
+    fn bar_running() -> bool { false }
+    fn bar_stop_async() {}
+    fn bar_stop() {}
+    fn signal_ready(event_name: str) {}
+    fn exe_dir() -> str { "" }
+    fn full_path(path: str) -> str { "" }
+    fn autostart_status() -> bool { false }
+    fn autostart_set(enable: bool, config_path: str) -> bool { false }
+    fn tray_update(paused: bool, anim_enabled: bool, square_corners: bool, cursor_follows_focus: bool, autostart_enabled: bool, tip: str) {}
+    fn init_dpi() -> bool { false }
+    fn list_monitors() -> Vec<wwm_core.MonitorInfo> { [] }
+    fn list_windows() -> Vec<wwm_core.WindowInfo> { [] }
+    fn window(id: u64) -> Option<wwm_core.WindowInfo> { .None }
+    fn apply(items: Vec<wwm_core.WindowPlacement>, hide: wwm_core.HideMethod, dwm: bool) {}
+    fn border(target: Option<wwm_core.BorderTarget>) {}
+    fn drag_preview_show(rect: wwm_core.Rect, color: u32, width: i32) { std.sys.Stdio.eprintln("${rect.w}x${rect.h}") }
+    fn drag_preview_hide() {}
+    fn cursor_pos() -> Option<(i32, i32)> { .Some((300, 300)) }
+    fn warp_cursor(id: u64) -> bool { false }
+    fn focus(id: u64, warp: bool) -> bool { false }
+    fn restore_window(id: u64) {}
+    fn minimize_window(id: u64) {}
+    fn close_window(id: u64) {}
+    fn help_visible() -> bool { false }
+    fn help_hide() {}
+    fn help_show(sheet: wwm_core.HelpSheet, work_area: wwm_core.Rect, dpi: u32, bar: wwm_core.BarConfig, corner: wwm_core.CornerPreference) {}
+    fn launch(spec: wwm_core.LaunchSpec) -> bool { false }
+    fn launch_tracked(spec: wwm_core.LaunchSpec, token: u64) -> bool { false }
+    fn sync_keys(keys: Vec<wwm_core.KeybindConfig>, mode: str, paused: bool) {}
+    fn start() -> bool { false }
+    fn shutdown() {}
+    fn pump_messages(timeout: u32) {}
+    fn poll_events() -> Vec<wwm_win32.Event> { [] }
+    fn foreground() -> u64 { 0 }
+    fn hover() -> u64 { 0 }
+}
+
+test "layout changes refresh a stationary drag preview" {
+    provide { std.sys.Clock.Fixed, std.sys.Stdio.Capture, PreviewDesktop } {
+        let d = launching_desktop()
+        let _ = d.state.on_window_shown(wwm_core.WindowInfo.default_normal(1, "A", "app", 1))
+        let _ = d.state.on_window_shown(wwm_core.WindowInfo.default_normal(2, "B", "app", 1))
+        d.dragging_id = 2
+        d.drag_start_rect = .Some(wwm_core.Rect.new(800, 0, 600, 400))
+        d.state.windows[1].info.rect = wwm_core.Rect.new(100, 100, 600, 400)
+        d.state.config.inner_gap = 32
+        let p = d.state.dispatch_action(.SetLayout(.Columns))
+        d.apply(p)
+        assert std.sys.Stdio.Capture.stderr_text()? == "776x884\n"
+    }
 }
