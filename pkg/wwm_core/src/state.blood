@@ -670,8 +670,13 @@ pub fn WmState.reconcile(mut s: WmState, snapshot: Vec<WindowInfo>) -> ApplyPlan
     let restore: Option<u64> = .None
     for info in snapshot {
         let i = s.index(info.id)
-        if i == s.windows.len() { let _ = s.on_window_shown(info) }
-        else {
+        if i == s.windows.len() {
+            let shown = s.on_window_shown(info)
+            if shown.focus_window.is_some() {
+                focus = shown.focus_window
+                restore = shown.restore_window
+            }
+        } else {
             if info.is_minimized { let _ = s.on_window_minimized(info.id) }
             else if s.windows[i].info.is_minimized { let _ = s.on_window_restored(info) }
             if s.windows[i].info != info {
@@ -897,7 +902,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
         match action {
             .ToggleFloating | .ToggleFullscreen | .MoveDir(_) | .SwapDir(_) | .Flip(_) |
             .Resize { .. } | .MoveToWorkspace(_) | .MoveAndFollowWorkspace(_) |
-            .MoveWindowToMonitor(_) => return s.plan()
+            .MoveWindowToMonitor(_) | .CycleApp { .. } => return s.plan()
             _ => ()
         }
     }
@@ -1205,6 +1210,7 @@ priv fn WmState.show_scratchpad(mut s: WmState, k: u64, i: u64) -> ApplyPlan {
     s.windows[i].ws = s.current
     s.scratchpads[k].phase = .Visible { window_id, monitor_id, prev_focus }
     s.active_scratchpad = .Some(s.scratchpads[k].name.clone())
+    s.reset_transient_workspaces()
     s.revision += 1
     let p = s.plan()
     if restore { p.restore_window = .Some(window_id) }
@@ -1214,7 +1220,9 @@ priv fn WmState.show_scratchpad(mut s: WmState, k: u64, i: u64) -> ApplyPlan {
 
 priv fn WmState.return_focus(mut s: WmState, prev: u64) -> ApplyPlan {
     let i = s.index(prev)
-    let valid = i < s.windows.len() && s.windows[i].ws == s.current &&
+    let fullscreen = s.workspaces[s.current].fullscreen
+    let valid = (fullscreen == 0 || fullscreen == prev) &&
+        i < s.windows.len() && s.windows[i].ws == s.current &&
         !s.windows[i].info.is_minimized && s.scratchpad_owner(prev).is_none()
     let target = if valid { prev } else { s.workspaces[s.current].focus() }
     let p = s.plan()

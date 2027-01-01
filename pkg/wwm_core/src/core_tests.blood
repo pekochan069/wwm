@@ -2779,3 +2779,48 @@ test "late title restores a minimized scratchpad through events and reconciliati
         assert s.active_scratchpad == .Some("notes") && s.minimized_stack.is_empty()
     }
 }
+
+test "reconcile restores a newly discovered minimized scratchpad" {
+    let s = scratchpad_state()
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let info = WindowInfo.default_normal(3, "term", "term.exe", 1)
+    info.is_minimized = true
+    let p = s.reconcile([info, WindowInfo.default_normal(4, "other", "app", 1)])
+    assert p.restore_window == .Some(3)
+    assert p.focus_window == .Some(3)
+}
+
+test "scratchpad adoption releases inactive transient workspace" {
+    let s = scratchpad_state()
+    let _ = s.dispatch_action(.FocusWorkspace("5"))
+    let _ = s.dispatch_action(.SetLayout(.Monocle))
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "term", "term.exe", 1))
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    assert !s.workspaces[4].home.is_empty() && s.workspaces[4].layout == .Monocle
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    assert s.workspaces[4].home.is_empty()
+    assert s.workspaces[4].layout == .Tree
+}
+
+test "hiding scratchpad respects fullscreen focus" {
+    let s = scratchpad_state()
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "app", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(2, "B", "app", 1))
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "term", "term.exe", 1))
+    let _ = s.on_window_focused(1)
+    let _ = s.dispatch_action(.ToggleFullscreen)
+    let _ = s.on_window_focused(3)
+    assert s.dispatch_action(.ToggleScratchpad("term")).focus_window == .Some(1)
+}
+
+test "focused scratchpad prevents background app cycling" {
+    let s = scratchpad_state()
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "app", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(2, "B", "app", 1))
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "term", "term.exe", 1))
+    let _ = s.on_window_focused(3)
+    assert s.dispatch_action(.CycleApp { forward: true }).focus_window.is_none()
+    assert s.workspaces[0].history == [1, 2]
+}
