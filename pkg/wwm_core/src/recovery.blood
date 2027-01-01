@@ -9,6 +9,7 @@ pub struct RecoveryEntry {
     pub decorated: bool
     pub original_color: u32
     pub original_corner: u32
+    pub token: u64
 }
 
 @derive(Eq, Show)
@@ -18,25 +19,27 @@ pub struct RecoveryLedger {
 }
 
 pub fn RecoveryLedger.encode(ledger: RecoveryLedger) -> str {
-    let text = "wwm-recovery-v1\nowner ${ledger.owner_pid}\n"
+    let text = "wwm-recovery-v2\nowner ${ledger.owner_pid}\n"
     for e in ledger.entries {
         let code: u32 = match e.method { .Hide => 1, .Offscreen => 2, .Cloak => 3 }
         let decorated: u32 = if e.decorated { 1 } else { 0 }
         let r = e.saved_rect
-        text.push("${e.window_id} ${e.pid} $code ${r.x} ${r.y} ${r.right()} ${r.bottom()} $decorated ${e.original_color} ${e.original_corner}\n")
+        text.push("${e.window_id} ${e.pid} $code ${r.x} ${r.y} ${r.right()} ${r.bottom()} $decorated ${e.original_color} ${e.original_corner} ${e.token}\n")
     }
     text
 }
 
 priv fn decode_ledger(text: str) -> RecoveryLedger fails { std.Malformed, std.Overflow } {
     let lines = text.lines().filter { line => !line.trim().is_empty() }
-    if text.contains("+") || lines.len() < 2 || lines[0].trim() != "wwm-recovery-v1" { fail std.Malformed { at: 0 } }
+    if text.contains("+") || lines.len() < 2 || lines[0].trim() != "wwm-recovery-v2" { fail std.Malformed { at: 0 } }
     let owner = lines[1].trim().split(" ")
     if owner.len() != 2 || owner[0] != "owner" { fail std.Malformed { at: 0 } }
     let ledger = RecoveryLedger { owner_pid: std.num.parse_u32(owner[1])?, entries: [] }
     for i in 2..lines.len() {
         let f = lines[i].trim().split(" ")
-        if f.len() != 10 { fail std.Malformed { at: 0 } }
+        if f.len() != 11 { fail std.Malformed { at: 0 } }
+        let token = std.num.parse_u64(f[10])?
+        if token == 0 { fail std.Malformed { at: 0 } }
         let method: HideMethod = match f[2] {
             "1" => .Hide
             "2" => .Offscreen
@@ -52,7 +55,7 @@ priv fn decode_ledger(text: str) -> RecoveryLedger fails { std.Malformed, std.Ov
         if f[7] != "0" && f[7] != "1" { fail std.Malformed { at: 0 } }
         ledger.entries.push(RecoveryEntry { window_id: std.num.parse_u64(f[0])?, pid: std.num.parse_u32(f[1])?,
             method, saved_rect: Rect.new(x, y, w.to_i32(), h.to_i32()), decorated: f[7] == "1",
-            original_color: std.num.parse_u32(f[8])?, original_corner: std.num.parse_u32(f[9])? })
+            original_color: std.num.parse_u32(f[8])?, original_corner: std.num.parse_u32(f[9])?, token })
     }
     ledger
 }
@@ -69,10 +72,11 @@ pub struct RecoverySnapshot {
     pub current_rect: Rect
     pub on_monitor: bool
     pub is_cloaked: bool
+    pub token_matches: bool
 }
 
 pub fn should_restore_window(entry: RecoveryEntry, snapshot: RecoverySnapshot) -> bool {
-    if snapshot.live_pid == 0 || snapshot.live_pid != entry.pid { return false }
+    if entry.token == 0 || !snapshot.token_matches || snapshot.live_pid == 0 || snapshot.live_pid != entry.pid { return false }
     match entry.method {
         .Hide => !snapshot.is_visible
         .Offscreen => !snapshot.on_monitor || snapshot.current_rect.x <= -30000 || snapshot.current_rect.y <= -30000
