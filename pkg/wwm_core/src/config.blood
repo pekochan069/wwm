@@ -23,12 +23,18 @@ pub fn BorderConfig.default_config() -> BorderConfig {
     }
 }
 
+@derive(Eq, Show)
+pub enum MonitorBinding {
+    Index(u64)
+    Id(str)
+}
+
 /// Configuration for a single named workspace.
 @derive(Eq, Show)
 pub struct WorkspaceConfig {
     pub name: str
-    /// Optional 0-based monitor index (sorted left-to-right).
-    pub bind_monitor: Option<i32>
+    /// Left-to-right index or case-insensitive monitor identifier pattern.
+    pub bind_monitor: Option<MonitorBinding>
     pub layout: Option<LayoutKind>
     pub keep_alive: bool
 }

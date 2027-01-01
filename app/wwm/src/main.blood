@@ -489,7 +489,8 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, 
         let windows = wwm_win32.Win32.list_windows()
         std.sys.Stdio.write_out("Read-only probe: ${monitors.len()} monitors, ${windows.len()} windows\n")?
         for m in monitors {
-            std.sys.Stdio.write_out("${m.name} ${m.bounds.w}x${m.bounds.h} at (${m.bounds.x},${m.bounds.y}) work=${m.work_area.w}x${m.work_area.h} dpi=${m.dpi} primary=${m.is_primary}\n")?
+            let id = if m.device_id.is_empty() { "" } else { " id=${m.device_id}" }
+            std.sys.Stdio.write_out("${m.name} ${m.bounds.w}x${m.bounds.h} at (${m.bounds.x},${m.bounds.y}) work=${m.work_area.w}x${m.work_area.h} dpi=${m.dpi} primary=${m.is_primary}$id\n")?
         }
         return 0
     }

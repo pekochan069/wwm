@@ -71,7 +71,7 @@ port = 6123
 # Defining any entries replaces the built-in list for that table.
 
 # The primary starts on 1, other monitors on 2, 3, ... from left to right.
-# Set bind_monitor to pin a workspace to a monitor index.
+# Set bind_monitor to a monitor index or a quoted identifier or glob pattern.
 [[workspace]]
 name = "1"
 keep_alive = true

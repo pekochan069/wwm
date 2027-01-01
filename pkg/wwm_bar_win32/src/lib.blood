@@ -169,7 +169,7 @@ pub layer BarWin32.Live: BarWin32 needs { BarWin32Ffi } {
         for i in 0..n.to_u64() {
             let r = buf[i]
             result.push(wwm_core.MonitorInfo {
-                id: r.id, name: "display${r.id}", dpi: r.dpi, is_primary: r.primary != 0
+                id: r.id, device_id: "", name: "display${r.id}", dpi: r.dpi, is_primary: r.primary != 0
                 bounds: wwm_core.Rect.new(r.x, r.y, r.w, r.h)
                 work_area: wwm_core.Rect.new(r.wx, r.wy, r.ww, r.wh)
             })

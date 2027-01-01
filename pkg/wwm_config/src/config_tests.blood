@@ -422,3 +422,19 @@ test "workspace back and forth accepts booleans and defaults on in both starters
         }
     }
 }
+
+test "workspace monitor bindings accept indices and quoted identifiers or patterns" {
+    let source = "[[workspace]]\nname='1'\nbind_monitor = "
+    for value in ["0", "63", "\"DISPLAY#DELA0EC#1\"", "\"*DELA0EC*\"", "'*dell*'"] {
+        assert app_error_line("$source$value") == 0
+    }
+    assert parse("${source}0")?.workspaces[0].bind_monitor == .Some(.Index(0))
+    assert parse("$source\"DISPLAY#DELA0EC#1\"")?.workspaces[0].bind_monitor == .Some(.Id("DISPLAY#DELA0EC#1"))
+    assert parse("$source\"*DELA0EC*\"")?.workspaces[0].bind_monitor == .Some(.Id("*DELA0EC*"))
+    let long = ""
+    for _ in 0..128 { long.push("é") }
+    assert app_error_line("$source'$long'") == 0
+    for value in ["''", "\"  \"", "64", "-1", "'$long!'"] {
+        assert app_error_line("$source$value") == 3
+    }
+}
