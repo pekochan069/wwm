@@ -304,6 +304,7 @@ priv fn default_keybinds() -> Vec<KeybindConfig> {
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x20, .ToggleFloating))
     binds.push(kb("default", MOD_ALT, 0x46, .ToggleFullscreen))
     binds.push(kb("default", MOD_ALT, 0x4D, .MinimizeFocused))
+    binds.push(kb("default", MOD_ALT, 0x55, .RestoreMinimized))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x51, .CloseFocused))
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x42, .BalanceTree))
 

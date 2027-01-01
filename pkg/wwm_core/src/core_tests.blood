@@ -1,5 +1,82 @@
 namespace wwm_core
 
+test "restore event clears a stale minimized flag before attaching" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let a = WindowInfo.default_normal(1, "A", "app.exe", 1)
+    a.is_minimized = true
+    let _ = s.on_window_shown(a)
+    assert s.on_window_restored(a).placements.len() == 1
+    assert !s.windows[0].info.is_minimized
+}
+
+test "restore skips stale IDs and activates the minimized window's workspace" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "app.exe", 1))
+    let _ = s.on_window_minimized(1)
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    let b = WindowInfo.default_normal(2, "B", "app.exe", 1)
+    let _ = s.on_window_shown(b)
+    let _ = s.on_window_minimized(2)
+    let _ = s.on_window_restored(b)
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "C", "app.exe", 1))
+    let _ = s.on_window_minimized(3)
+    let _ = s.on_window_destroyed(3)
+    assert s.minimized_stack == [1]
+    s.minimized_stack.push(2)
+    s.minimized_stack.push(3)
+    assert s.workspaces[s.current].name == "2"
+    let p = s.dispatch_action(.RestoreMinimized)
+    assert p.restore_window == .Some(1)
+    assert p.focus_window == .Some(1)
+    assert s.workspaces[s.current].name == "1"
+    assert s.workspaces[s.current].active
+    assert s.workspaces[s.current].focus() == 1
+    assert s.minimized_stack.is_empty()
+}
+
+test "Alt+U restores in reverse minimize order then leaves focus alone" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let a = WindowInfo.default_normal(1, "A", "app.exe", 1)
+    a.is_minimized = true
+    let _ = s.on_window_shown(a)
+    let _ = s.on_window_shown(WindowInfo.default_normal(2, "B", "app.exe", 1))
+    let _ = s.on_window_minimized(2)
+    let _ = s.on_window_minimized(2)
+    let first = s.on_key_pressed(KeyStroke { mods: MOD_ALT, vk: 0x55 })
+    assert first.restore_window == .Some(2)
+    assert first.focus_window == .Some(2)
+    assert first.placements.len() == 1
+    let second = s.dispatch_action(.RestoreMinimized)
+    assert second.restore_window == .Some(1)
+    assert second.focus_window == .Some(1)
+    assert second.placements.len() == 2
+    let rev = s.revision
+    let empty = s.dispatch_action(.RestoreMinimized)
+    assert empty.restore_window.is_none() && empty.focus_window.is_none()
+    assert s.revision == rev
+}
+
+test "restore appears in Window & Layout with Alt+U" {
+    let sheet = build_help_sheet(WmConfig.default_config())
+    assert sheet.sections[3].title == "Window & Layout"
+    assert sheet.sections[3].items.contains(HelpItem { key: "Alt+U", description: "Restore minimized window" })
+}
+
+test "external restore focuses only on the current workspace" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let a = WindowInfo.default_normal(1, "A", "app.exe", 1)
+    let _ = s.on_window_shown(a)
+    let _ = s.on_window_minimized(1)
+    assert s.on_window_restored(a).focus_window == .Some(1)
+    let _ = s.on_window_minimized(1)
+    let _ = s.dispatch_action(.FocusWorkspace("2"))
+    assert s.on_window_restored(a).focus_window.is_none()
+}
+
 test "cycle-app appears in Focus & Move with the grave shortcut" {
     let sheet = build_help_sheet(WmConfig.default_config())
     assert sheet.sections[0].title == "Focus & Move"

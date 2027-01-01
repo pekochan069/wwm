@@ -1,5 +1,13 @@
 namespace wwm_ipc
 
+test "restore aliases route directly and through dispatch without arguments" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    for cmd in ["unminimize", "restore-minimized", "dispatch unminimize", "dispatch restore-minimized"] {
+        assert route(s, request_line(cmd)).action == .Some(.RestoreMinimized)
+        assert route(s, request_line("$cmd extra")).action.is_none()
+    }
+}
+
 test "dispatch cycle-app routes both directions" {
     let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
     assert route(s, request_line("dispatch cycle-app")).action == .Some(.CycleApp { forward: true })

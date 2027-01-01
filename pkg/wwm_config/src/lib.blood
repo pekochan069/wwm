@@ -98,6 +98,7 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
             "toggle-floating" => .Some(.ToggleFloating)
             "toggle-fullscreen" => .Some(.ToggleFullscreen)
             "minimize" => .Some(.MinimizeFocused)
+            "unminimize" | "restore-minimized" => .Some(.RestoreMinimized)
             "close" => .Some(.CloseFocused)
             "balance" => .Some(.BalanceTree)
             "exit-mode" => .Some(.ExitMode)

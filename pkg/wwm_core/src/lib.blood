@@ -390,6 +390,7 @@ pub enum Action {
     ToggleFloating
     ToggleFullscreen
     MinimizeFocused
+    RestoreMinimized
     CloseFocused
     FocusWorkspace(str)
     FocusPreviousWorkspace
@@ -461,6 +462,7 @@ pub struct ApplyPlan {
     pub focus_window: Option<u64>
     pub border: Option<BorderTarget>
     pub minimize_window: Option<u64>
+    pub restore_window: Option<u64>
     pub close_window: Option<u64>
     pub launch: Option<LaunchSpec>
     pub toggle_help: bool
@@ -475,6 +477,7 @@ pub fn ApplyPlan.empty() -> ApplyPlan {
         focus_window: .None
         border: .None
         minimize_window: .None
+        restore_window: .None
         close_window: .None
         launch: .None
         toggle_help: false

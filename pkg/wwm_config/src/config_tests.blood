@@ -1,5 +1,21 @@
 namespace wwm_config
 
+test "restore aliases and Alt+U match starter and example" {
+    let action = parse_action("unminimize")
+    assert action == .Some(.RestoreMinimized)
+    assert parse_action("restore-minimized") == action
+    assert parse_action("unminimize extra").is_none()
+    assert parse_action("restore-minimized extra").is_none()
+    provide { std.sys.Host } {
+        let example = std.sys.Fs.read_text("wwm.example.toml")?
+        for c in [wwm_core.WmConfig.default_config(), parse(default_toml())?, parse(example)?] {
+            assert c.keybinds.contains(wwm_core.KeybindConfig {
+                mode: "default", stroke: wwm_core.KeyStroke { mods: 1, vk: 0x55 }, action: .RestoreMinimized
+            })
+        }
+    }
+}
+
 test "cycle-app defaults to Ctrl+grave in the starter and example" {
     let binding = wwm_core.KeybindConfig {
         mode: "default", stroke: wwm_core.KeyStroke { mods: 2, vk: 0xC0 }, action: .CycleApp { forward: true }

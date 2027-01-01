@@ -242,6 +242,10 @@ key = "alt+m"
 action = "minimize"
 
 [[keybind]]
+key = "alt+u"
+action = "unminimize"
+
+[[keybind]]
 key = "alt+shift+q"
 action = "close"
 
