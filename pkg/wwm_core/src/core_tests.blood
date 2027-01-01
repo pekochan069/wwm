@@ -2692,3 +2692,51 @@ test "focused scratchpad shields background tiles from window actions" {
         assert s.active_scratchpad == .Some("term") && p.placements == before.placements
     }
 }
+
+priv fn assert_restored_visible(p: ApplyPlan, id: u64) {
+    assert p.focus_window == .Some(id)
+    for placement in p.placements {
+        if placement.window_id == id { assert placement.visible; return }
+    }
+    assert false
+}
+
+test "keyboard restore exits another tile's fullscreen" {
+    let s = two_panes()
+    let _ = s.on_window_minimized(1)
+    let _ = s.dispatch_action(.ToggleFullscreen)
+    assert s.workspaces[0].fullscreen == 2
+    let p = s.dispatch_action(.RestoreMinimized)
+    assert s.workspaces[0].fullscreen == 0
+    assert_restored_visible(p, 1)
+}
+
+test "native restore exits another tile's fullscreen" {
+    let s = two_panes()
+    let info = s.windows[0].info.clone()
+    let _ = s.on_window_minimized(1)
+    let _ = s.dispatch_action(.ToggleFullscreen)
+    assert s.workspaces[0].fullscreen == 2
+    let p = s.on_window_restored(info)
+    assert s.workspaces[0].fullscreen == 0
+    assert_restored_visible(p, 1)
+}
+
+test "cross monitor drop exits destination fullscreen and matches preview" {
+    let s = two_panes()
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 144)])
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "C", "app", 2))
+    let _ = s.on_window_focused(3)
+    let _ = s.dispatch_action(.ToggleFullscreen)
+    let _ = s.on_window_focused(2)
+    let info = s.windows[1].info.clone()
+    let .Some(preview) = s.drag_preview(2, 2200, 400) else { assert false; return }
+    assert s.workspaces[preview.workspace].fullscreen == 3
+    let p = s.on_window_moved_sized_at(info, 2200, 400)
+    assert s.workspaces[preview.workspace].fullscreen == 0
+    assert placement_rect(p, 2) == preview.rect
+    for placement in p.placements {
+        if placement.window_id == 2 { assert placement.visible; return }
+    }
+    assert false
+}
