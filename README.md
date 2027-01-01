@@ -178,6 +178,10 @@ The daemon listens on IPv4 loopback port 6123. Use `wwmctl --port PORT` for anot
 .\wwmctl.exe subscribe
 ```
 
+Run `wwmctl inspect` (or `wwmctl inspect focused`) to diagnose the foreground window. Use `wwmctl inspect <HWND>` for a specific window, with a decimal or hexadecimal handle such as `42` or `0x2A`. Run `wwmctl inspect all` to list visible or tracked top-level windows, including ignored and unmanaged windows. Use a handle to inspect an invisible window missing from the list. The daemon excludes its own windows.
+
+The JSON describes how the current rules would classify each window. Check `manage` first. If it is false, `reason` explains why the window is ignored. Otherwise, `initial_state` shows whether it starts tiled, floating, or minimized. The `flags` object shows the Win32 inputs. The `matched_rules` array lists matches in declaration order with zero-based indices, stopping at the first ignore rule. Elevated windows and built-in exclusions bypass user rules.
+
 Send one UTF-8 JSON object followed by a newline per connection, for example `{"command":"query workspaces"}`. A subscription starts with the state snapshot, followed by one JSON object per event. Slow readers are disconnected when their output exceeds 1 MiB. An action acknowledgement means the command parsed and was queued. Windows may still decline activation or placement.
 
 ## Implementation

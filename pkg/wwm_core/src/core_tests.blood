@@ -2169,3 +2169,125 @@ test "recovery plan requires matching windows and remaining concealment" {
         snapshot(7, 43, false, true, false), snapshot(8, 0, false, true, false)]
     assert plan_recovery(ledger, snapshots) == [ledger.entries[0], ledger.entries[1], ledger.entries[2]]
 }
+
+test "inspection explains heuristic priority and hard filters" {
+    for reason in ["tiled_default",
+                   "floating_owner",
+                   "floating_popup",
+                   "floating_non_resizable",
+                   "floating_class",
+                   "floating_small",
+                   "minimized",
+                   "system_ignored_class",
+                   "invisible",
+                   "cloaked",
+                   "tool_window",
+                   "too_small",
+                   "topmost_popup_or_owned",
+                   "elevated"] {
+        let info = WindowInfo.default_normal(42, "editor", "app.exe", 1)
+        match reason {
+            "floating_owner" => { info.has_owner = true }
+            "floating_popup" => { info.is_popup = true }
+            "floating_non_resizable" => { info.can_resize = false }
+            "floating_class" => { info.class_name = "#32770" }
+            "floating_small" => { info.rect = Rect.new(0, 0, 200, 150) }
+            "minimized" => { info.is_minimized = true; info.rect.w = 0 }
+            "system_ignored_class" => { info.class_name = "Progman" }
+            "invisible" => { info.is_visible = false }
+            "cloaked" => { info.is_cloaked = true }
+            "tool_window" => { info.is_tool_window = true }
+            "too_small" => { info.is_popup = true; info.rect.w = 59 }
+            "topmost_popup_or_owned" => { info.is_popup = true; info.is_topmost = true }
+            "elevated" => { info.is_elevated = true }
+            _ => ()
+        }
+        let insp = inspect_window(info, [])
+        assert insp.reason == reason
+        assert insp.matched_rules.is_empty()
+        if info.is_elevated {
+            assert insp.decision == WindowDecision.ignored()
+            assert classify_window(info, []).manage
+        } else {
+            assert insp.decision == classify_window(info, [])
+        }
+    }
+}
+
+test "inspection records ordered matches through the first ignore" {
+    let info = WindowInfo.default_normal(42, "editor", "app.exe", 1)
+    let r = WindowRule.empty("float")
+    r.exe = .Some("app.*")
+    r.floating = true
+    r.workspace = .Some("dev")
+    r.corner = .Some(.Round)
+    r.border_color = .Some(123)
+    r.float_width = .Some(600)
+    r.float_height = .Some(400)
+    r.center_float = true
+    let later = WindowRule.empty("move")
+    later.title = .Some("editor")
+    later.workspace = .Some("work")
+    let rules: Vec<WindowRule> = [WindowRule.empty("skip"), r.clone(), later.clone()]
+    let a = inspect_window(info, rules)
+    assert a.decision == classify_window(info, rules)
+    assert a.reason == "rule_floating"
+    assert a.decision.target_workspace == .Some("work")
+    assert a.matched_rules.len() == 2
+    assert a.matched_rules[0].index == 1
+    assert a.matched_rules[0].name == "float"
+    assert a.matched_rules[0].workspace == .Some("dev")
+    assert a.matched_rules[0].corner == .Some(.Round)
+    assert a.matched_rules[0].border_color == .Some(123)
+    assert a.matched_rules[1].name == "move"
+    later.ignore = true
+    let stop: Vec<WindowRule> = [r.clone(), later, r.clone()]
+    let b = inspect_window(info, stop)
+    assert b.decision == classify_window(info, stop)
+    assert !b.decision.manage
+    assert b.reason == "rule_ignore"
+    assert b.matched_rules.len() == 2
+    assert b.matched_rules[1].ignore
+    info.has_owner = true
+    assert inspect_window(info, rules).reason == "floating_owner"
+    info.is_minimized = true
+    assert inspect_window(info, rules).reason == "minimized"
+    info.is_cloaked = true
+    assert inspect_window(info, stop).matched_rules.is_empty()
+    info.is_elevated = true
+    assert inspect_window(info, stop).reason == "elevated"
+    assert inspect_window(info, stop).matched_rules.is_empty()
+}
+
+test "inspection JSON includes flags and matching rule details" {
+    let info = WindowInfo.default_normal(42, "a\"b", "app.exe", 1)
+    let r = WindowRule.empty("dialog")
+    r.title = .Some("*")
+    r.floating = true
+    r.corner = .Some(.Round)
+    r.border_color = .Some(123)
+    let a = inspect_window(info, [r])
+    let body = a.json()
+    assert body.contains("\"manage\":true")
+    let cursor = std.json.Cursor.new(body)
+    assert cursor.field("reason")?.as_str()? == "rule_floating"
+    assert cursor.field("title")?.as_str()? == info.title
+    assert cursor.field("flags")?.field("visible")?.as_bool()?
+    assert body.contains("\"matched_rules\":[{\"index\":0,\"name\":\"dialog\"")
+    assert body.contains("\"corner\":\"round\"")
+    assert cursor.field("border_color")?.as_u64()? == 123
+    info.is_visible = false
+    let match_info = cursor.field("matched_rules")?.index(0)?
+    assert match_info.field("name")?.as_str()? == "dialog"
+    assert match_info.field("floating")?.as_bool()?
+    assert match_info.field("corner")?.as_str()? == "round"
+    assert match_info.field("border_color")?.as_u64()? == 123
+    let all = inspections_json([a.clone(), inspect_window(info, [])])
+    let _ = std.json.format_pretty(all)?
+    let ignored = std.json.Cursor.new(all).field("windows")?.index(1)?
+    assert !ignored.field("manage")?.as_bool()?
+    assert ignored.field("reason")?.as_str()? == "invisible"
+    assert all.starts_with("{\"windows\":[")
+    assert all.contains("\"manage\":false")
+    assert all.contains("\"matched_rules\":[]")
+}

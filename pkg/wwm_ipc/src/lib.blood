@@ -8,18 +8,69 @@ pub fn request_line(command: str) -> str {
     "$body\n"
 }
 
+@derive(Copy, Eq, Show)
+pub enum InspectTarget { Focused, Window(u64), All }
+
 pub struct Reply {
+    pub inspect: Option<InspectTarget>
     pub body: str
     pub subscribe: bool
     pub bar: bool
     pub action: Option<wwm_core.Action>
 }
 
+priv fn parse_inspect(cmd: str) -> Option<InspectTarget> {
+    if cmd == "inspect" { return .Some(.Focused) }
+    if !cmd.starts_with("inspect ") && !cmd.starts_with("inspect\t") { return .None }
+    let arg = cmd[8..cmd.len()].trim()
+    if arg == "focused" { return .Some(.Focused) }
+    if arg == "all" { return .Some(.All) }
+    let hex = arg.starts_with("0x") || arg.starts_with("0X")
+    let base: u64 = if hex { 16 } else { 10 }
+    let start: u64 = if hex { 2 } else { 0 }
+    let id: u64 = 0
+    for i in start..arg.len() {
+        let b = arg.byte(i)
+        let digit = if b >= '0' && b <= '9' { b - '0' }
+            else if hex && b >= 'a' && b <= 'f' { b - 'a' + 10 }
+            else if hex && b >= 'A' && b <= 'F' { b - 'A' + 10 }
+            else { return .None }
+        if id > (std.u64.MAX - digit.to_u64()) / base { return .None }
+        id = id * base + digit.to_u64()
+    }
+    if id == 0 { return .None }
+    .Some(.Window(id))
+}
+
+pub fn inspect_managed(s: wwm_core.WmState, target: InspectTarget) -> str {
+    let id = match target {
+        .Focused => s.workspaces[s.current].focus()
+        .Window(hwnd) => hwnd
+        .All => {
+            let items: Vec<wwm_core.WindowInspection> = []
+            for a in s.windows { items.push(wwm_core.inspect_window(a.info, s.config.rules)) }
+            return wwm_core.inspections_json(items)
+        }
+    }
+    for a in s.windows {
+        if a.info.id == id { return wwm_core.inspect_window(a.info, s.config.rules).json() }
+    }
+    "{\"error\":\"window not found\"}"
+}
+
 pub fn route(s: wwm_core.WmState, line: str) -> Reply {
-    let r = Reply { body: "{\"error\":\"invalid request\"}", subscribe: false, bar: false, action: .None }
+    route_with_inspect(s, line) { target => inspect_managed(s, target) }
+}
+
+priv fn route_with_inspect(s: wwm_core.WmState, line: str, inspector: (InspectTarget) -> str) -> Reply {
+    let r = Reply { inspect: .None, body: "{\"error\":\"invalid request\"}", subscribe: false, bar: false, action: .None }
     let req: Request = std.json.decode(line) catch { std.json.Bad { .. } => return r }
     let cmd = req.command.trim()
     if cmd == "ping" { r.body = "{\"pong\":true}" }
+    else if parse_inspect(cmd) is .Some(target) {
+        r.inspect = .Some(target)
+        r.body = inspector(target)
+    }
     else if cmd == "subscribe" || cmd == "subscribe bar" {
         r.subscribe = true
         r.bar = cmd == "subscribe bar"
@@ -88,7 +139,7 @@ pub fn Server.close(mut server: Server) needs { std.sys.Net } {
     server.peers.clear()
 }
 
-priv fn Peer.step(mut p: Peer, s: wwm_core.WmState, mut actions: Vec<wwm_core.Action>) -> bool needs { std.sys.Net } {
+priv fn Peer.step(mut p: Peer, s: wwm_core.WmState, mut actions: Vec<wwm_core.Action>, inspector: (InspectTarget) -> str) -> bool needs { std.sys.Net } {
     let fd = std.os.from_raw(p.raw)
     defer { let _ = std.os.into_raw(move fd) }
     if !p.answered || p.subscribed {
@@ -103,7 +154,7 @@ priv fn Peer.step(mut p: Peer, s: wwm_core.WmState, mut actions: Vec<wwm_core.Ac
             for i in 0..bytes.len() {
                 if bytes[i] == 10 {
                     let line = std.text.from_utf8_slice(bytes[0..i]) catch { std.Malformed { .. } => return false }
-                    let reply = route(s, line)
+                    let reply = route_with_inspect(s, line, inspector)
                     p.output.push_str(reply.body)
                     p.output.push_byte(10)
                     p.answered = true
@@ -138,6 +189,10 @@ priv fn Peer.step(mut p: Peer, s: wwm_core.WmState, mut actions: Vec<wwm_core.Ac
 }
 
 pub fn Server.poll(mut server: Server, s: wwm_core.WmState) -> Vec<wwm_core.Action> needs { std.sys.Net } {
+    server.poll_with_inspect(s) { target => inspect_managed(s, target) }
+}
+
+pub fn Server.poll_with_inspect(mut server: Server, s: wwm_core.WmState, inspector: (InspectTarget) -> str) -> Vec<wwm_core.Action> needs { std.sys.Net } {
     let actions: Vec<wwm_core.Action> = []
     let listener = std.os.from_raw(server.listener)
     defer { let _ = std.os.into_raw(move listener) }
@@ -151,7 +206,7 @@ pub fn Server.poll(mut server: Server, s: wwm_core.WmState) -> Vec<wwm_core.Acti
     }
     let i: u64 = 0
     while i < server.peers.len() {
-        if server.peers[i].step(s, mut actions) { i += 1 }
+        if server.peers[i].step(s, mut actions, inspector) { i += 1 }
         else {
             std.sys.Net.close_quiet(std.os.from_raw(server.peers[i].raw))
             let _ = server.peers.try_remove(i)
