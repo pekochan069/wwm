@@ -2,6 +2,8 @@ namespace wwm
 
 priv struct Desktop {
     state: wwm_core.WmState
+    next_launch_token: u64
+    pending_launches: Vec<(u64, str, u64)>
     animator: wwm_core.Animator
     targets: Vec<wwm_core.WindowPlacement>
     border: Option<wwm_core.BorderTarget>
@@ -19,6 +21,36 @@ priv struct Desktop {
     dragging_id: u64
     drag_start_rect: Option<wwm_core.Rect>
     drag_override: Option<(u64, wwm_core.Rect)>
+}
+
+priv fn Desktop.new(move state: wwm_core.WmState, move source: str, move path: str, explicit: bool, move ready_event: str) -> Desktop {
+    Desktop { state, next_launch_token: 0, pending_launches: [], animator: wwm_core.Animator.new(), targets: [], border: .None,
+        source, path, pointer: wwm_core.FocusPointer { hover: 0, pending_warp: .None },
+        bar_retry_at: 0, running: true, initialized: false, autostart: false,
+        explicit_config: explicit, ready_event, last_ws: 0, last_mon: 0, dragging_id: 0, drag_start_rect: .None, drag_override: .None }
+}
+
+priv fn Desktop.launch_failed(mut d: Desktop, token: u64) {
+    for i in 0..d.pending_launches.len() {
+        let (id, name, _) = d.pending_launches[i]
+        if id == token {
+            d.state.on_scratchpad_launch_failed(name)
+            let _ = d.pending_launches.try_remove(i)
+            return
+        }
+    }
+}
+
+priv fn Desktop.expire_launches(mut d: Desktop, now: u64) {
+    let i = d.pending_launches.len()
+    while i > 0 {
+        i -= 1
+        let (_, name, started) = d.pending_launches[i]
+        if now >= started + 15000 {
+            d.state.on_scratchpad_launch_failed(name)
+            let _ = d.pending_launches.try_remove(i)
+        }
+    }
 }
 
 priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
@@ -92,8 +124,18 @@ priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.W
     }
     if p.close_window is .Some(id) { wwm_win32.Win32.close_window(id) }
     if p.launch is .Some(spec) {
-        if !wwm_win32.Win32.launch(spec) {
-            if p.launch_scratchpad is .Some(name) { d.state.on_scratchpad_launch_failed(name) }
+        if p.launch_scratchpad is .Some(name) {
+            d.next_launch_token += 1
+            let token = d.next_launch_token
+            if wwm_win32.Win32.launch_tracked(spec, token) {
+                // A previous window may have arrived and closed before its timeout.
+                d.pending_launches = d.pending_launches.filter { entry => entry.1 != name }
+                d.pending_launches.push((token, name.clone(), now_ms()))
+            } else {
+                d.state.on_scratchpad_launch_failed(name)
+                std.sys.Stdio.eprintln("wwm: failed to launch scratchpad $name")
+            }
+        } else if !wwm_win32.Win32.launch(spec) {
             std.sys.Stdio.eprintln("wwm: failed to launch app")
         }
     }
@@ -221,6 +263,7 @@ priv fn Desktop.preview_drag(mut d: Desktop, rect: wwm_core.Rect) needs { wwm_wi
 
 priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } {
     let id = e.id
+    if e.kind == 15 { d.launch_failed(id); return }
     if e.kind == 14 {
         match e.vk {
             1 | 2 | 7 | 8 | 9 => {
@@ -403,6 +446,7 @@ priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.s
         }
         let now = now_ms()
         if now >= check_at {
+            d.expire_launches(now)
             d.reload(false)
             d.autostart = wwm_win32.Win32.autostart_status()
             d.sync_tray()
@@ -564,10 +608,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, 
         }
         return 0
     }
-    let desktop = Desktop { state, animator: wwm_core.Animator.new(), targets: [], border: .None,
-        source, path, pointer: wwm_core.FocusPointer { hover: 0, pending_warp: .None },
-        bar_retry_at: 0, running: true, initialized: false, autostart: false,
-        explicit_config: explicit, ready_event, last_ws: 0, last_mon: 0, dragging_id: 0, drag_start_rect: .None, drag_override: .None }
+    let desktop = Desktop.new(move state, move source, move path, explicit, move ready_event)
     desktop.run()?
 }
 
@@ -588,4 +629,40 @@ test "missing foreground never inspects the workspace focus" {
     assert inspect_result(s, 999, .None) == "{\"error\":\"window not found\"}"
     assert inspect_result(s, 0, .None) == "{\"error\":\"window not found\"}"
     assert inspect_result(s, 42, .None).contains("\"id\":42")
+}
+
+priv fn launching_desktop() -> Desktop {
+    let c = wwm_core.WmConfig.default_config()
+    c.scratchpads.push(wwm_core.ScratchpadConfig {
+        name: "term", command: "term", args: "", dir: "",
+        exe: .None, class_name: .None, title: .None, width: .None, height: .None, center: true
+    })
+    let d = Desktop.new(wwm_core.WmState.new(move c), "", "", false, "")
+    let bounds = wwm_core.Rect.new(0, 0, 1600, 900)
+    let _ = d.state.on_monitors_changed([wwm_core.MonitorInfo {
+        id: 1, name: "test", device_id: "", bounds, work_area: bounds, dpi: 96, is_primary: true
+    }])
+    let _ = d.state.dispatch_action(.ToggleScratchpad("term"))
+    d.pending_launches.push((2, "term", 100))
+    return d
+}
+
+test "scratchpad worker failure only releases the matching launch" {
+    let d = launching_desktop()
+    d.launch_failed(1)
+    assert d.state.scratchpads[0].phase == .Launching
+    d.launch_failed(2)
+    assert d.state.scratchpads[0].phase == .Absent
+    assert d.pending_launches.is_empty()
+    assert d.state.dispatch_action(.ToggleScratchpad("term")).launch.is_some()
+}
+
+test "scratchpad timeout permits retry at fifteen seconds" {
+    let d = launching_desktop()
+    d.expire_launches(15099)
+    assert d.state.scratchpads[0].phase == .Launching
+    d.expire_launches(15100)
+    assert d.state.scratchpads[0].phase == .Absent
+    assert d.pending_launches.is_empty()
+    assert d.state.dispatch_action(.ToggleScratchpad("term")).launch.is_some()
 }

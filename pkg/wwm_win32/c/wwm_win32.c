@@ -1870,10 +1870,13 @@ void wwm_win32_minimize_window(Id id) {
 
 void wwm_win32_close_window(Id id) { PostMessageW(hwnd(id), WM_CLOSE, 0, 0); }
 
+#define WM_WWM_LAUNCH_FAILED (WM_APP + 4)
 #define MAX_LAUNCH_WORKERS 16
 static volatile LONG launch_inflight;
 
 typedef struct {
+  uint64_t token;
+  HWND notify;
   wchar_t *raw_file, *raw_params, *raw_dir;
   wchar_t *file, *params, *dir;
   wchar_t storage[];
@@ -2021,11 +2024,12 @@ static BOOL resolve_launch(LaunchJob *job) {
 
 static DWORD WINAPI launch_worker(void *data) {
   LaunchJob *job = data;
+  BOOL launched = FALSE;
   if (!resolve_launch(job)) {
     fwprintf(stderr, L"wwm: launch failed (invalid command)\n");
   } else {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) {
+    if (FAILED(hr)) {
       fwprintf(stderr, L"wwm: launch failed (0x%08lx)\n", (unsigned long)hr);
     } else {
       SHELLEXECUTEINFOW sei = {.cbSize = sizeof(sei)};
@@ -2034,18 +2038,22 @@ static DWORD WINAPI launch_worker(void *data) {
       sei.lpParameters = job->params;
       sei.lpDirectory = job->dir;
       sei.nShow = SW_SHOWNORMAL;
-      if (!ShellExecuteExW(&sei))
+      launched = ShellExecuteExW(&sei);
+      if (!launched)
         fwprintf(stderr, L"wwm: launch failed (%lu)\n", GetLastError());
-      if (SUCCEEDED(hr))
-        CoUninitialize();
+      CoUninitialize();
     }
   }
+  if (!launched && job->token && job->notify)
+    PostMessageW(job->notify, WM_WWM_LAUNCH_FAILED, (WPARAM)(uint32_t)job->token,
+                 (LPARAM)(uint32_t)(job->token >> 32));
   free_launch(job);
   return 0;
 }
 
-int wwm_win32_launch(const char *cmd, size_t cmd_len, const char *args,
-                     size_t args_len, const char *dir, size_t dir_len) {
+int wwm_win32_launch_tracked(const char *cmd, size_t cmd_len, const char *args,
+                             size_t args_len, const char *dir, size_t dir_len,
+                             uint64_t token) {
   if (!cmd_len || cmd_len >= 32767 || args_len >= 32767 || dir_len >= 32767)
     return 0;
 
@@ -2061,6 +2069,8 @@ int wwm_win32_launch(const char *cmd, size_t cmd_len, const char *args,
   LaunchJob *job = calloc(1, sizeof(*job) + units * sizeof(wchar_t));
   if (!job)
     goto fail;
+  job->token = token;
+  job->notify = message_window;
   job->raw_file = job->storage;
   job->raw_params = job->raw_file + cmd_len + 1;
   job->raw_dir = job->raw_params + args_len + 1;
@@ -2096,6 +2106,11 @@ int wwm_win32_launch(const char *cmd, size_t cmd_len, const char *args,
 fail:
   free_launch(job);
   return 0;
+}
+
+int wwm_win32_launch(const char *cmd, size_t cmd_len, const char *args,
+                     size_t args_len, const char *dir, size_t dir_len) {
+  return wwm_win32_launch_tracked(cmd, cmd_len, args, args_len, dir, dir_len, 0);
 }
 
 static Event queue[2048];
@@ -2423,6 +2438,10 @@ static DWORD WINAPI tray_main(void *unused) {
 }
 
 static LRESULT CALLBACK message_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+  if (msg == WM_WWM_LAUNCH_FAILED) {
+    enqueue((Event){((Id)(uint32_t)l << 32) | (Id)(uint32_t)w, 15, 0, 0});
+    return 0;
+  }
   if (msg == WM_WWM_TRAY_CMD) {
     enqueue((Event){0, 14, 0, (unsigned)w});
     return 0;
@@ -2443,6 +2462,20 @@ static BOOL WINAPI control(DWORD event) {
     WaitForSingleObject(stopped, 4000);
   return TRUE;
 }
+int wwm_win32_launch_test_window(unsigned open) {
+  if (!open) {
+    DestroyWindow(message_window);
+    message_window = NULL;
+    return 1;
+  }
+  if (message_window)
+    return 0;
+  message_window = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE,
+                                 NULL, NULL, NULL);
+  return message_window && SetWindowLongPtrW(message_window, GWLP_WNDPROC,
+                                              (LONG_PTR)message_proc);
+}
+
 static BOOL release_record(Record *r) {
   if (GetPropW(r->h, property) == (HANDLE)r) {
     restore(r);
