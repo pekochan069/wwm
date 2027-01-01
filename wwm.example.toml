@@ -12,6 +12,7 @@ corner_preference = "round" # default, square, round, round_small
 
 # All spacing is in logical pixels at 96 DPI.
 [gaps]
+smart = false
 outer = 8
 inner = 8
 

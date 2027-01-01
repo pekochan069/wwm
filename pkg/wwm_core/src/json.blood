@@ -47,6 +47,10 @@ pub fn WmEvent.json(e: WmEvent) -> str {
             w.field_str("event", "AnimationChanged")
             w.field_bool("enabled", enabled)
         }
+        .SmartGapsChanged { enabled } => {
+            w.field_str("event", "SmartGapsChanged")
+            w.field_bool("enabled", enabled)
+        }
         .CursorFollowsFocusChanged { enabled } => {
             w.field_str("event", "CursorFollowsFocusChanged")
             w.field_bool("enabled", enabled)
@@ -111,6 +115,7 @@ pub fn WmState.json(s: WmState, query: str) -> str {
         w.field_bool("paused", s.paused)
         w.field_str("corner_preference", s.config.corner_preference.name())
         w.field_bool("animation_enabled", s.config.animation.enabled)
+        w.field_bool("smart_gaps", s.config.smart_gaps)
         w.field_bool("cursor_follows_focus", s.config.cursor_follows_focus)
         w.field_str("workspace", s.workspaces[s.current].name)
         w.field("previous_workspace", s.previous_workspace)

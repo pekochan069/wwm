@@ -1,5 +1,16 @@
 namespace wwm_ipc
 
+test "smart gaps route directly and through dispatch" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    for prefix in ["", "dispatch "] {
+        assert route(s, request_line("${prefix}smart-gaps on")).action == .Some(.SetSmartGaps(true))
+        assert route(s, request_line("${prefix}smart-gaps\toff")).action == .Some(.SetSmartGaps(false))
+        assert route(s, request_line("${prefix}smart-gaps toggle")).action == .Some(.ToggleSmartGaps)
+        assert route(s, request_line("${prefix}toggle-smart-gaps")).action == .Some(.ToggleSmartGaps)
+        assert route(s, request_line("${prefix}smart-gaps bad")).action.is_none()
+    }
+}
+
 test "restore aliases route directly and through dispatch without arguments" {
     let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
     for cmd in ["unminimize", "restore-minimized", "dispatch unminimize", "dispatch restore-minimized"] {
