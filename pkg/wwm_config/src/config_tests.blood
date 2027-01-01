@@ -1,5 +1,37 @@
 namespace wwm_config
 
+test "smart gaps default to off in the starter and example" {
+    assert !wwm_core.WmConfig.default_config().smart_gaps
+    provide { std.sys.Host } {
+        for text in [default_toml(), std.sys.Fs.read_text("wwm.example.toml")?] {
+            assert text.contains("smart = false")
+            assert !parse(text)?.smart_gaps
+        }
+    }
+}
+
+test "smart gaps actions switch modes and reject invalid arguments" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    for cmd in ["smart-gaps on", "smart-gaps off", "smart-gaps toggle", "toggle-smart-gaps", "smart-gaps\ton"] {
+        let .Some(action) = parse_action(cmd) else { assert false; return }
+        let before = s.config.smart_gaps
+        let _ = s.dispatch_action(action)
+        assert s.config.smart_gaps != before
+    }
+    for cmd in ["smart-gaps", "smart-gaps maybe", "smart-gaps on extra", "toggle-smart-gaps on"] {
+        assert parse_action(cmd).is_none()
+    }
+}
+
+test "smart gaps accept booleans and report invalid values at their source line" {
+    assert parse("[gaps]\nsmart = true")?.smart_gaps
+    let n = try {
+        let _ = parse("[gaps]\n# comment\nsmart = 1")?
+        0
+    } catch { ConfigError { line, .. } => line }
+    assert n == 3
+}
+
 test "restore aliases and Alt+U match starter and example" {
     let action = parse_action("unminimize")
     assert action == .Some(.RestoreMinimized)

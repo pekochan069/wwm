@@ -153,6 +153,7 @@ pub fn BarConfig.default_config() -> BarConfig {
 /// Complete declarative WM configuration (loaded from TOML and hot-reloadable).
 @derive(Eq)
 pub struct WmConfig {
+    pub smart_gaps: bool
     pub outer_gap: Insets
     pub inner_gap: i32
     pub bar: BarConfig
@@ -249,6 +250,7 @@ pub fn WmConfig.default_config() -> WmConfig {
     let keys = default_keybinds()
 
     WmConfig {
+        smart_gaps: false
         outer_gap: Insets.all(8)
         inner_gap: 8
         bar: BarConfig.default_config()

@@ -144,6 +144,12 @@ border_glide = false
 
 Other curves are `linear`, `ease_out_quint` and `ease_out_expo`. Use `wwmctl pause`, `wwmctl resume` or `wwmctl animation on|off|toggle` for runtime changes.
 
+## Smart gaps
+
+Set `smart = true` under `[gaps]` to remove the outer gap when a workspace has exactly one tiled window. Bar space and manual padding stay in place. A second tile restores the configured gaps. Floating and minimized windows do not count. Smart gaps are off by default.
+
+Run `wwmctl smart-gaps on|off|toggle` at runtime. Keybinds and IPC also accept `toggle-smart-gaps`. Check `smart_gaps` with `wwmctl query state` or subscribe to `SmartGapsChanged` events.
+
 ## Cursor follows focus
 
 Set `cursor_follows_focus = true` in `[general]` to move the pointer to the center of the visible window frame when wwm changes focus or moves the focused workspace to another monitor. This is off by default.

@@ -109,6 +109,8 @@ pub fn Action.describe(a: Action) -> str {
         .SetLayout(k) => "Layout: ${k.name()}"
         .ToggleAnimation => "Toggle animations"
         .SetAnimation(on) => if on { "Enable animations" } else { "Disable animations" }
+        .ToggleSmartGaps => "Toggle smart gaps"
+        .SetSmartGaps(on) => if on { "Enable smart gaps" } else { "Disable smart gaps" }
         .ToggleCursorFollowsFocus => "Toggle cursor follows focus"
         .SetCursorFollowsFocus(on) => if on { "Enable cursor follows focus" } else { "Disable cursor follows focus" }
         .SetCorner(c) => "Window corners: ${c.name()}"

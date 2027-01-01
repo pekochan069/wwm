@@ -738,6 +738,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
     if s.paused || s.monitors.is_empty() {
         match action {
             .Quit | .ReloadConfig | .ToggleHelp | .TogglePause | .SetPause(_) | .ToggleAnimation | .SetAnimation(_) |
+            .ToggleSmartGaps | .SetSmartGaps(_) |
             .ToggleCorner | .SetCorner(_) | .ToggleCursorFollowsFocus | .SetCursorFollowsFocus(_) => ()
             _ => return p
         }
@@ -752,6 +753,8 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
         .SetCorner(c) => s.set_corner_preference(c)
         .ToggleAnimation => s.set_animation_enabled(!s.config.animation.enabled)
         .SetAnimation(on) => s.set_animation_enabled(on)
+        .ToggleSmartGaps => s.set_smart_gaps(!s.config.smart_gaps)
+        .SetSmartGaps(on) => s.set_smart_gaps(on)
         .ToggleCursorFollowsFocus => s.set_cursor_follows_focus(!s.config.cursor_follows_focus)
         .SetCursorFollowsFocus(on) => s.set_cursor_follows_focus(on)
         .TogglePause => {
@@ -925,6 +928,13 @@ pub fn WmState.set_animation_enabled(mut s: WmState, enabled: bool) {
     s.revision += 1
     s.config.animation.enabled = enabled
     s.events.push(.AnimationChanged { enabled })
+}
+
+pub fn WmState.set_smart_gaps(mut s: WmState, enabled: bool) {
+    if s.config.smart_gaps == enabled { return }
+    s.revision += 1
+    s.config.smart_gaps = enabled
+    s.events.push(.SmartGapsChanged { enabled })
 }
 
 pub fn WmState.set_cursor_follows_focus(mut s: WmState, enabled: bool) {

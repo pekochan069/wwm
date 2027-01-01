@@ -186,7 +186,8 @@ pub fn Tree.layout_with_padding(mut t: Tree, area: Rect, dpi: u32, kind: LayoutK
     config: WmConfig, master_ratio: i32, padding: Insets) -> Vec<Tile> {
     let tiles: Vec<Tile> = []
     if t.nodes.is_empty() { return tiles }
-    let r = area.inset(config.outer_gap.scale_dpi(dpi)).inset(padding.scale_dpi(dpi))
+    let outer = if config.smart_gaps && t.nodes.len() == 1 { Insets.zero() } else { config.outer_gap.scale_dpi(dpi) }
+    let r = area.inset(outer).inset(padding.scale_dpi(dpi))
     let gap = scale_px(config.inner_gap, dpi)
     t.arrange(0, r, gap, mut tiles)
     if kind == .Tree { return tiles }

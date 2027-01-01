@@ -1,5 +1,67 @@
 namespace wwm_core
 
+test "smart gaps emit one event and bump revision once per transition while paused or without monitors" {
+    let s = WmState.new(WmConfig.default_config())
+    let rev = s.revision
+    let _ = s.dispatch_action(.ToggleSmartGaps)
+    let _ = s.dispatch_action(.SetSmartGaps(true))
+    assert s.revision == rev + 1 && s.config.smart_gaps
+    assert s.json("state").contains("\"smart_gaps\":true")
+    let enabled = s.drain_events()
+    assert enabled.len() == 1
+    assert enabled[0].json() == "{\"event\":\"SmartGapsChanged\",\"enabled\":true}"
+    let _ = s.dispatch_action(.SetPause(true))
+    let _ = s.drain_events()
+    let paused_rev = s.revision
+    let _ = s.dispatch_action(.SetSmartGaps(false))
+    let _ = s.dispatch_action(.SetSmartGaps(false))
+    assert s.revision == paused_rev + 1 && !s.config.smart_gaps
+    assert s.json("state").contains("\"smart_gaps\":false")
+    let disabled = s.drain_events()
+    assert disabled.len() == 1
+    assert disabled[0].json() == "{\"event\":\"SmartGapsChanged\",\"enabled\":false}"
+}
+
+test "smart gaps report the default in state" {
+    let s = WmState.new(WmConfig.default_config())
+    assert s.json("state").contains("\"smart_gaps\":false")
+}
+
+test "smart gaps preserve manual and managed bar space across layouts and tile transitions" {
+    let kinds: Vec<LayoutKind> = [.Tree, .Dwindle, .MasterStack, .Columns, .Monocle]
+    let dpis: Vec<u32> = [96, 144]
+    for dpi in dpis {
+        let solo = if dpi == 96 { Rect.new(0, 40, 1600, 860) } else { Rect.new(0, 60, 1600, 840) }
+        let normal = if dpi == 96 { Rect.new(8, 48, 1584, 844) } else { Rect.new(12, 72, 1576, 816) }
+        let c = WmConfig.default_config()
+        c.inner_gap = 6
+        c.bar_padding.top = 10
+        let s = WmState.new(move c)
+        let _ = s.on_monitors_changed([monitor(1, 0, dpi)])
+        let _ = s.set_bar_active(true)
+        assert s.on_window_shown(WindowInfo.default_normal(1, "one", "app", 1)).placements[0].visible_rect == normal
+        assert s.dispatch_action(.SetSmartGaps(true)).placements[0].visible_rect == solo
+        for kind in kinds {
+            assert s.dispatch_action(.SetLayout(kind)).placements[0].visible_rect == solo
+        }
+        let _ = s.dispatch_action(.SetLayout(.Tree))
+        for id in 2..5 {
+            let pair = s.on_window_shown(WindowInfo.default_normal(id, "two", "app", 1))
+            assert pair.placements.len() == 2
+            let left = pair.placements[0].visible_rect
+            let right = pair.placements[1].visible_rect
+            assert left.x == normal.x && left.y == normal.y && left.h == normal.h
+            assert right.x + right.w == normal.x + normal.w
+            let inner = if dpi == 96 { 6 } else { 9 }
+            assert right.x - left.x - left.w == inner
+            let single = if id == 2 { s.on_window_destroyed(id) }
+                else if id == 3 { s.on_window_minimized(id) }
+                else { s.dispatch_action(.ToggleFloating) }
+            assert single.placements[0].visible_rect == solo
+        }
+    }
+}
+
 test "restore event clears a stale minimized flag before attaching" {
     let s = WmState.new(WmConfig.default_config())
     let _ = s.on_monitors_changed([monitor(1, 0, 96)])

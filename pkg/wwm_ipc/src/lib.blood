@@ -35,10 +35,11 @@ pub fn route(s: wwm_core.WmState, line: str) -> Reply {
         match cmd {
             "workspace-back" | "previous-workspace" | "unminimize" | "restore-minimized" |
             "reload" | "reconcile" | "help" | "toggle-help" | "pause" | "resume" | "toggle-pause" | "toggle-animation" | "toggle-corner" |
-            "toggle-cursor-follows-focus" | "animation on" | "animation off" | "animation toggle" => r.action = wwm_config.parse_action(cmd)
+            "toggle-smart-gaps" | "toggle-cursor-follows-focus" | "animation on" | "animation off" | "animation toggle" => r.action = wwm_config.parse_action(cmd)
             _ => ()
         }
         if cmd.starts_with("corner ") || cmd.starts_with("corner\t") ||
+           cmd.starts_with("smart-gaps ") || cmd.starts_with("smart-gaps\t") ||
            cmd.starts_with("cursor-follows-focus ") || cmd.starts_with("cursor-follows-focus\t") {
             r.action = wwm_config.parse_action(cmd)
         }
