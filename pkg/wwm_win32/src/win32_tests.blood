@@ -176,3 +176,27 @@ test "tracked launch posts the full failure token from the worker" {
         assert buf[0].id == token
     }
 }
+
+test "native recovery retries a vetoed offscreen move" {
+    provide { std.sys.Host, Win32Ffi } {
+        let path = "wwm-veto-${std.sys.Clock.now()}.tmp"
+        assert !std.sys.Fs.exists(path)?
+        assert Win32Ffi.recovery_test_veto(std.bytes.of_str(path)) == 1
+    }
+}
+
+test "native recovery blocks concealment after a locked startup ledger" {
+    provide { std.sys.Host, Win32Ffi } {
+        let path = "wwm-locked-${std.sys.Clock.now()}.tmp"
+        assert !std.sys.Fs.exists(path)?
+        assert Win32Ffi.recovery_test_locked(std.bytes.of_str(path)) == 1
+    }
+}
+
+test "native recovery survives loss of placement ownership" {
+    provide { std.sys.Host, Win32Ffi } {
+        let path = "wwm-owner-${std.sys.Clock.now()}.tmp"
+        assert !std.sys.Fs.exists(path)?
+        assert Win32Ffi.recovery_test_owner(std.bytes.of_str(path)) == 1
+    }
+}
