@@ -160,3 +160,19 @@ test "native recovery refuses concealment when the ledger cannot be written" {
         assert Win32Ffi.recovery_test_conceal(std.bytes.of_str(path)) == 1
     }
 }
+
+test "tracked launch posts the full failure token from the worker" {
+    provide { Win32Ffi } {
+        assert Win32Ffi.launch_test_window(1) == 1
+        defer { let _ = Win32Ffi.launch_test_window(0) }
+        let token: u64 = 1311768469162688511
+        let buf: Vec<Event> = [Event { id: 0, kind: 0, mods: 0, vk: 0 }]
+        assert Win32Ffi.launch_tracked(std.bytes.of_str("?:\\wwm-invalid<>.exe"), [], [], token) == 1
+        for _ in 0..100 {
+            Win32Ffi.pump_messages(20)
+            if Win32Ffi.poll_events(mut buf.items.slice_mut(0, 1)) == 1 { break }
+        }
+        assert buf[0].kind == 15
+        assert buf[0].id == token
+    }
+}

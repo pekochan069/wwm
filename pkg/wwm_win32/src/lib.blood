@@ -145,6 +145,8 @@ priv extern service Win32Ffi {
     fn help_visible() -> i32 = "wwm_win32_help_visible"
     fn help_hide() = "wwm_win32_help_hide"
     fn help_show(@ptr hdr: [RawHelpHeader], rows: [RawHelpRow], text: [u8]) = "wwm_win32_help_show"
+    fn launch_test_window(open: u32) -> i32 = "wwm_win32_launch_test_window"
+    fn launch_tracked(cmd: [u8], args: [u8], dir: [u8], token: u64) -> i32 = "wwm_win32_launch_tracked"
     fn launch(cmd: [u8], args: [u8], dir: [u8]) -> i32 = "wwm_win32_launch"
     fn keys(items: [Key]) = "wwm_win32_keys"
     fn start() -> i32 = "wwm_win32_start"
@@ -231,6 +233,7 @@ pub service Win32 default Win32.Live {
     fn help_hide()
     fn help_show(sheet: wwm_core.HelpSheet, work_area: wwm_core.Rect, dpi: u32, bar: wwm_core.BarConfig, corner: wwm_core.CornerPreference)
     fn launch(spec: wwm_core.LaunchSpec) -> bool
+    fn launch_tracked(spec: wwm_core.LaunchSpec, token: u64) -> bool
     fn sync_keys(keys: Vec<wwm_core.KeybindConfig>, mode: str, paused: bool)
     fn start() -> bool
     fn shutdown()
@@ -409,6 +412,9 @@ pub layer Win32.Live: Win32 needs { Win32Ffi } {
         Win32Ffi.help_show(hdr, rows, text)
     }
 
+    fn launch_tracked(spec: wwm_core.LaunchSpec, token: u64) -> bool {
+        Win32Ffi.launch_tracked(std.bytes.of_str(spec.command), std.bytes.of_str(spec.args), std.bytes.of_str(spec.dir), token) != 0
+    }
     fn launch(spec: wwm_core.LaunchSpec) -> bool {
         Win32Ffi.launch(std.bytes.of_str(spec.command), std.bytes.of_str(spec.args), std.bytes.of_str(spec.dir)) != 0
     }
