@@ -292,3 +292,57 @@ test "previous workspace routes directly and through dispatch" {
         assert route(s, request_line(cmd)).action == .Some(.FocusPreviousWorkspace)
     }
 }
+
+test "inspection routes focused all and checked HWNDs" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    assert route(s, request_line("inspect")).body == "{\"error\":\"window not found\"}"
+    assert route(s, request_line("inspect all")).body == "{\"windows\":[]}"
+    let bounds = wwm_core.Rect.new(0, 0, 1920, 1080)
+    let _ = s.on_monitors_changed([wwm_core.MonitorInfo {
+        id: 1, name: "display", bounds, work_area: bounds, dpi: 96, is_primary: true
+    }])
+    let _ = s.on_window_shown(wwm_core.WindowInfo.default_normal(42, "editor", "app.exe", 1))
+    for cmd in ["inspect", "inspect focused"] {
+        let reply = route(s, request_line(cmd))
+        assert reply.inspect == .Some(.Focused)
+        assert reply.body.contains("\"id\":42")
+    }
+    for cmd in ["inspect 42", "inspect 0x2A", "inspect 0X2a"] {
+        let reply = route(s, request_line(cmd))
+        assert reply.inspect == .Some(.Window(42))
+        assert reply.body.contains("\"reason\":\"tiled_default\"")
+    }
+    assert route(s, request_line("inspect all")).inspect == .Some(.All)
+    assert route(s, request_line("inspect 18446744073709551615")).inspect == .Some(.Window(std.u64.MAX))
+    for arg in ["0", "bad", "1 2", "0x", "0x0", "0xGG", "-1", "18446744073709551616", "0x10000000000000000"] {
+        let reply = route(s, request_line("inspect $arg"))
+        assert reply.inspect.is_none()
+        assert reply.body == "{\"error\":\"invalid request\"}"
+    }
+}
+
+test "inspection over loopback returns an unmanaged live window" {
+    provide { std.sys.Net.Live } {
+        let server = Server.open(0)?
+        defer server.close()
+        let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+        let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: server.port()? }, .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, std.bytes.of_str(request_line("inspect 0x2A")))?
+        let buf = std.bytes.Bytes.new()
+        let info = wwm_core.WindowInfo.default_normal(42, "hidden", "app.exe", 1)
+        info.is_cloaked = true
+        let live = wwm_core.inspect_window(info, []).json()
+        for _ in 0..1000 {
+            let actions = server.poll_with_inspect(s) { target =>
+                if target == .Window(42) { live.clone() } else { "{}" }
+            }
+            assert actions.is_empty()
+            if std.sys.Net.readable(fd)? > 0 {
+                let _ = std.sys.Net.recv(fd, mut buf)?
+                if buf.to_str()?.ends_with("\n") { break }
+            }
+        }
+        assert buf.to_str()? == "$live\n"
+    }
+}

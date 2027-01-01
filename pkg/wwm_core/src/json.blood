@@ -176,3 +176,80 @@ pub fn WmState.json(s: WmState, query: str) -> str {
     w.end_object()
     w.finish()
 }
+
+priv fn corner_name(corner: Option<CornerPreference>) -> Option<str> {
+    if corner is .Some(c) { return .Some(c.name()) }
+    .None
+}
+
+priv fn write_match(mut w: std.json.Writer, r: MatchedRule) {
+    w.begin_object()
+    w.field_u64("index", r.index)
+    w.field_str("name", r.name)
+    w.field_bool("ignore", r.ignore)
+    w.field_bool("floating", r.floating)
+    w.field("workspace", r.workspace)
+    w.field("float_width", r.float_width)
+    w.field("float_height", r.float_height)
+    w.field("center_float", r.center_float)
+    w.field("corner", corner_name(r.corner))
+    w.field("border_color", r.border_color)
+    w.end_object()
+}
+
+priv fn write_inspection(mut w: std.json.Writer, insp: WindowInspection) {
+    let info = insp.window
+    let d = insp.decision
+    w.begin_object()
+    w.field_u64("id", info.id)
+    w.field("pid", info.pid)
+    w.field_str("title", info.title)
+    w.field_str("exe", info.exe_name)
+    w.field_str("class", info.class_name)
+    w.key("rect")
+    geometry(mut w, info.rect)
+    w.key("flags")
+    w.begin_object()
+    w.field_bool("visible", info.is_visible)
+    w.field_bool("cloaked", info.is_cloaked)
+    w.field_bool("minimized", info.is_minimized)
+    w.field_bool("maximized", info.is_maximized)
+    w.field_bool("tool_window", info.is_tool_window)
+    w.field_bool("popup", info.is_popup)
+    w.field_bool("topmost", info.is_topmost)
+    w.field_bool("elevated", info.is_elevated)
+    w.field_bool("has_owner", info.has_owner)
+    w.field_bool("can_resize", info.can_resize)
+    w.end_object()
+    w.field_bool("manage", d.manage)
+    w.field_str("initial_state", d.initial_state.name())
+    w.field_str("reason", insp.reason)
+    w.field("target_workspace", d.target_workspace)
+    w.field("float_width", d.float_width)
+    w.field("float_height", d.float_height)
+    w.field("center_float", d.center_float)
+    w.field("corner", corner_name(d.corner))
+    w.field("border_color", d.border_color)
+    w.key("matched_rules")
+    w.begin_array()
+    for r in insp.matched_rules { write_match(mut w, r) }
+    w.end_array()
+    w.end_object()
+}
+
+pub fn WindowInspection.json(insp: WindowInspection) -> str {
+    let w = std.json.Writer.new()
+    write_inspection(mut w, insp)
+    w.finish()
+}
+
+pub fn inspections_json(items: Vec<WindowInspection>) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("windows")
+    w.begin_array()
+    for item in items { write_inspection(mut w, item) }
+    w.end_array()
+    w.end_object()
+    w.finish()
+}

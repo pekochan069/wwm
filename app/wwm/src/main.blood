@@ -285,6 +285,24 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
     d.apply(p)
 }
 
+priv fn Desktop.inspect_json(d: Desktop, target: wwm_ipc.InspectTarget) -> str needs { wwm_win32.Win32 } {
+    let id = match target {
+        .Focused => wwm_win32.Win32.foreground()
+        .Window(hwnd) => hwnd
+        .All => {
+            let items: Vec<wwm_core.WindowInspection> = []
+            for info in wwm_win32.Win32.list_windows() {
+                items.push(wwm_core.inspect_window(info, d.state.config.rules))
+            }
+            return wwm_core.inspections_json(items)
+        }
+    }
+    if wwm_win32.Win32.window(id) is .Some(info) {
+        return wwm_core.inspect_window(info, d.state.config.rules).json()
+    }
+    wwm_ipc.inspect_managed(d.state, target)
+}
+
 priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } fails { std.sys.IoError } {
     if wwm_win32.Win32.is_running() { std.sys.Stdio.eprintln("wwm: already running"); return 1 }
     let server = wwm_ipc.Server.open(d.state.config.ipc_port)?
@@ -313,7 +331,7 @@ priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.s
             if !d.running { break }
         }
         if !d.running { break }
-        let actions = server.poll(d.state)
+        let actions = server.poll_with_inspect(d.state) { target => d.inspect_json(target) }
         for a in actions {
             let p = d.state.dispatch_action(a)
             d.dispatch(p)
