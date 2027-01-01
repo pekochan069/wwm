@@ -302,6 +302,7 @@ test "inspection routes focused all and checked HWNDs" {
         id: 1, name: "display", device_id: "", bounds, work_area: bounds, dpi: 96, is_primary: true
     }])
     let _ = s.on_window_shown(wwm_core.WindowInfo.default_normal(42, "editor", "app.exe", 1))
+    assert inspect_managed(s, .Window(999)) == "{\"error\":\"window not found\"}"
     for cmd in ["inspect", "inspect focused"] {
         let reply = route(s, request_line(cmd))
         assert reply.inspect == .Some(.Focused)
