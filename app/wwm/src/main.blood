@@ -303,7 +303,9 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
     if e.kind == 7 || e.kind == 10 {
         if known {
             if e.kind == 7 && d.dragging_id == id && !d.state.windows[i].floating {
-                d.preview_drag(info.rect)
+                if start is .Some(r) && wwm_core.is_drag_move(r, info.rect) {
+                    d.preview_drag(info.rect)
+                } else { wwm_win32.Win32.drag_preview_hide() }
             }
             d.state.on_window_title_changed(id, info.title)
             d.state.windows[i].info.rect = info.rect
@@ -323,12 +325,11 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
         }
         2 => d.state.on_window_destroyed(id)
         6 => {
-            if start == .Some(info.rect) || (start.is_none() && !d.state.windows[i].floating) {
-                d.state.plan()
-            } else {
+            let moved = if start is .Some(r) { wwm_core.is_drag_move(r, info.rect) } else { d.state.windows[i].floating }
+            if moved {
                 let (x, y) = drop_point(info.rect)
                 d.state.on_window_moved_sized_at(info, x, y)
-            }
+            } else { d.state.plan() }
         }
         8 => d.state.on_window_minimized(id)
         9 => d.state.on_window_restored(info)

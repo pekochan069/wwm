@@ -2740,3 +2740,11 @@ test "cross monitor drop exits destination fullscreen and matches preview" {
     }
     assert false
 }
+
+test "drag move requires translation without resizing" {
+    let start = Rect.new(10, 20, 640, 480)
+    assert !is_drag_move(start, start)
+    assert !is_drag_move(start, Rect.new(0, 20, 650, 480))
+    assert !is_drag_move(start, Rect.new(10, 20, 640, 500))
+    assert is_drag_move(start, Rect.new(50, 90, 640, 480))
+}

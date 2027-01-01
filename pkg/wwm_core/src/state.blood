@@ -564,6 +564,10 @@ pub fn WmState.on_window_restored(mut s: WmState, info: WindowInfo) -> ApplyPlan
     s.plan()
 }
 
+pub fn is_drag_move(start: Rect, current: Rect) -> bool {
+    current != start && current.w == start.w && current.h == start.h
+}
+
 priv fn WmState.drop_workspace(s: WmState, src: u64, x: i32, y: i32) -> u64 {
     for m in 0..s.monitors.len() {
         if s.monitors[m].bounds.contains_point(x, y) {
