@@ -357,3 +357,29 @@ test "scratchpad aliases route directly and through dispatch" {
         }
     }
 }
+
+test "oversized inspection returns a framed error over loopback" {
+    provide { std.sys.Net.Live } {
+        let server = Server.open(0)?
+        defer server.close()
+        let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+        let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: server.port()? }, .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, std.bytes.of_str(request_line("inspect all")))?
+        let chunk = ""
+        for _ in 0..1024 { chunk.push("x") }
+        let body = "\""
+        for _ in 0..1024 { body.push(chunk) }
+        body.push("\"")
+        let buf = std.bytes.Bytes.new()
+        for _ in 0..1000 {
+            let actions = server.poll_with_inspect(s) { _ => body.clone() }
+            assert actions.is_empty()
+            if std.sys.Net.readable(fd)? > 0 {
+                let _ = std.sys.Net.recv(fd, mut buf)?
+                if buf.to_str()?.ends_with("\n") { break }
+            }
+        }
+        assert buf.to_str()? == "{\"error\":\"response too large\"}\n"
+    }
+}

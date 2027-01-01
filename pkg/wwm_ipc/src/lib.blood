@@ -157,6 +157,9 @@ priv fn Peer.step(mut p: Peer, s: wwm_core.WmState, mut actions: Vec<wwm_core.Ac
                 if bytes[i] == 10 {
                     let line = std.text.from_utf8_slice(bytes[0..i]) catch { std.Malformed { .. } => return false }
                     let reply = route_with_inspect(s, line, inspector)
+                    if reply.body.len() >= 1048576 {
+                        reply.body = "{\"error\":\"response too large\"}"
+                    }
                     p.output.push_str(reply.body)
                     p.output.push_byte(10)
                     p.answered = true
