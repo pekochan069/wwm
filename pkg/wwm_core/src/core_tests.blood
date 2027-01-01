@@ -2748,3 +2748,20 @@ test "drag move requires translation without resizing" {
     assert !is_drag_move(start, Rect.new(10, 20, 640, 500))
     assert is_drag_move(start, Rect.new(50, 90, 640, 480))
 }
+
+test "late title restores a minimized scratchpad through events and reconciliation" {
+    for snapshot in [true, false] {
+        let s = pending_notes()
+        let _ = s.on_window_minimized(3)
+        let info = s.windows[0].info.clone()
+        info.title = "My Notes"
+        let p = if snapshot { s.reconcile([info]) } else {
+            s.on_window_title_changed(3, info.title)
+            let .Some(claim) = s.claim_launching_scratchpad(3) else { assert false; return }
+            claim
+        }
+        assert p.restore_window == .Some(3)
+        assert p.focus_window == .Some(3) && p.launch.is_none()
+        assert s.active_scratchpad == .Some("notes") && s.minimized_stack.is_empty()
+    }
+}

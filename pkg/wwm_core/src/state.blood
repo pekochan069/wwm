@@ -667,6 +667,7 @@ pub fn WmState.reconcile(mut s: WmState, snapshot: Vec<WindowInfo>) -> ApplyPlan
     }
     for id in gone { let _ = s.on_window_destroyed(id) }
     let focus: Option<u64> = .None
+    let restore: Option<u64> = .None
     for info in snapshot {
         let i = s.index(info.id)
         if i == s.windows.len() { let _ = s.on_window_shown(info) }
@@ -678,11 +679,15 @@ pub fn WmState.reconcile(mut s: WmState, snapshot: Vec<WindowInfo>) -> ApplyPlan
                 else { s.revision += 1 }
                 s.windows[i].info = info.clone()
             }
-            if s.claim_launching_scratchpad(info.id) is .Some(claim) { focus = claim.focus_window }
+            if s.claim_launching_scratchpad(info.id) is .Some(claim) {
+                focus = claim.focus_window
+                restore = claim.restore_window
+            }
         }
     }
     let p = s.plan()
     p.focus_window = focus
+    p.restore_window = restore
     p
 }
 
