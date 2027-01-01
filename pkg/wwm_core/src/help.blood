@@ -136,6 +136,7 @@ pub fn Action.describe(a: Action) -> str {
         .ReloadConfig => "Reload config"
         .Reconcile => "Reconcile windows"
         .Exec(cmd) => "Run $cmd"
+        .ToggleScratchpad(name) => "Toggle scratchpad $name"
         .Launch(spec) => {
             if spec.args.is_empty() { "Launch ${spec.command}" }
             else { "Launch ${spec.command} ${spec.args}" }
@@ -173,7 +174,7 @@ priv fn default_section_index(action: Action) -> u64 {
         .ToggleFloating | .ToggleFullscreen | .MinimizeFocused | .RestoreMinimized | .CloseFocused |
         .ToggleSplitAxis | .SetSplitAxis(_) | .CycleLayout | .CycleLayoutWorkspace(_) |
         .SetLayout(_) | .BalanceTree | .Resize { .. } | .EnterMode(_) | .ExitMode => 3
-        .Launch(_) | .Exec(_) => 4
+        .ToggleScratchpad(_) | .Launch(_) | .Exec(_) => 4
         _ => 5
     }
 }

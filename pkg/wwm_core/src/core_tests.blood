@@ -2450,3 +2450,169 @@ test "reload changes an index to an identifier then releases the pin with window
     assert s.workspaces[0].focus() == 42 && s.windows[0].ws == 0
     assert released.placements[0].visible && released.placements[0].visible_rect.x == 1608
 }
+
+priv fn scratchpad_state() -> WmState {
+    let c = WmConfig.default_config()
+    c.scratchpads.push(ScratchpadConfig {
+        name: "term", command: "\"C:\\Tools\\term\"", args: "-w new", dir: "home",
+        exe: .None, class_name: .None, title: .None, width: .Some(800), height: .Some(500), center: true
+    })
+    let s = WmState.new(move c)
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
+    s
+}
+
+test "scratchpad launches once until arrival" {
+    let s = scratchpad_state()
+    assert s.dispatch_action(.ToggleScratchpad("missing")).launch.is_none()
+    let first = s.dispatch_action(.ToggleScratchpad("term"))
+    assert first.launch_scratchpad == .Some("term")
+    assert s.scratchpads[0].phase == .Launching
+    assert first.launch == .Some(LaunchSpec { command: "\"C:\\Tools\\term\"", args: "-w new", dir: "home" })
+    let rev = s.revision
+    assert s.dispatch_action(.ToggleScratchpad("term")).launch.is_none()
+    assert s.revision == rev
+}
+
+test "scratchpad launch failure allows retry" {
+    let s = scratchpad_state()
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    s.on_scratchpad_launch_failed("term")
+    assert s.scratchpads[0].phase == .Absent
+    assert s.dispatch_action(.ToggleScratchpad("term")).launch.is_some()
+}
+
+test "scratchpad arrival and hide preserve tiles and focus history" {
+    let s = scratchpad_state()
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "one", "app", 1))
+    let before = s.on_window_shown(WindowInfo.default_normal(2, "two", "app", 1))
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let shown = s.on_window_shown(WindowInfo.default_normal(3, "three", "TERM.EXE", 2))
+    assert shown.focus_window == .Some(3)
+    assert shown.placements.len() == 3
+    assert shown.placements[2].visible_rect == Rect.new(400, 200, 800, 500)
+    assert shown.placements[2].visible && shown.placements[2].raise
+    let _ = s.on_window_focused(3)
+    assert s.workspaces[0].history == [1, 2] && s.workspaces[0].floating.is_empty()
+    let hidden = s.dispatch_action(.ToggleScratchpad("term"))
+    assert hidden.focus_window == .Some(2)
+    assert hidden.placements.len() == 3
+    assert hidden.placements[2].window_id == 3 && !hidden.placements[2].visible && !hidden.placements[2].raise
+    for i in 0..2 {
+        assert shown.placements[i].visible_rect == before.placements[i].visible_rect
+        assert hidden.placements[i].visible_rect == before.placements[i].visible_rect
+    }
+}
+
+test "scratchpad summons hidden and visible windows to the current monitor" {
+    let s = scratchpad_state()
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "term", "term.exe", 1))
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
+    let right = s.dispatch_action(.ToggleScratchpad("term"))
+    assert right.focus_window == .Some(3)
+    assert right.placements[0].visible_rect == Rect.new(2000, 200, 800, 500)
+    let _ = s.dispatch_action(.FocusMonitor(.Left))
+    let left = s.dispatch_action(.ToggleScratchpad("term"))
+    assert left.focus_window == .Some(3)
+    assert left.placements[0].visible_rect == Rect.new(400, 200, 800, 500)
+}
+
+test "scratchpad adopts an existing window without launching and releases it on destruction" {
+    let s = scratchpad_state()
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "one", "app", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "term", "term.exe", 1))
+    let p = s.dispatch_action(.ToggleScratchpad("term"))
+    assert p.launch.is_none() && p.focus_window == .Some(3)
+    assert s.workspaces[0].history == [1] && s.workspaces[0].floating.is_empty()
+    assert s.windows[1].floating
+    assert s.on_window_destroyed(3).focus_window == .Some(1)
+    assert s.scratchpads[0].phase == .Absent && s.active_scratchpad.is_none()
+    assert s.dispatch_action(.ToggleScratchpad("term")).launch.is_some()
+}
+
+test "scratchpad minimize and drag never attach to workspace and restore saved geometry" {
+    let s = scratchpad_state()
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "one", "app", 1))
+    let info = WindowInfo.default_normal(3, "term", "term.exe", 1)
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let _ = s.on_window_shown(info)
+    info.rect = Rect.new(60, 70, 600, 400)
+    let moved = s.on_window_moved_sized_at(info, 60, 70)
+    assert moved.placements[1].visible_rect == info.rect
+    let hidden = s.on_window_minimized(3)
+    assert hidden.focus_window == .Some(1) && !hidden.placements[1].visible
+    assert s.scratchpads[0].phase == .Hidden { window_id: 3 }
+    let restored = s.dispatch_action(.ToggleScratchpad("term"))
+    assert restored.restore_window == .Some(3) && restored.focus_window == .Some(3)
+    assert restored.placements[1].visible_rect == info.rect
+    let _ = s.on_window_restored(info)
+    assert s.workspaces[0].history == [1] && s.workspaces[0].floating.is_empty()
+}
+
+test "scratchpad reload preserves hidden ownership by name and releases removed slots" {
+    let s = scratchpad_state()
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "term", "term.exe", 1))
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let c = s.config.clone()
+    let extra = c.scratchpads[0].clone()
+    extra.name = "extra"
+    c.scratchpads.push(extra)
+    let hidden = s.reload(move c)
+    assert s.scratchpads.len() == 2
+    assert !hidden.placements[0].visible
+    let released = s.reload(WmConfig.default_config())
+    assert released.placements.len() == 1 && released.placements[0].visible
+    assert s.workspaces[0].floating == [3] && s.workspaces[0].history == [3]
+    assert s.scratchpads.is_empty()
+}
+
+test "scratchpad queries expose phase and ownership through workspace switches" {
+    let s = scratchpad_state()
+    assert s.json("state").contains("\"scratchpads\":[{\"name\":\"term\",\"state\":\"absent\",\"window_id\":null}]")
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    assert s.json("state").contains("\"state\":\"launching\"")
+    let p = s.on_window_shown(WindowInfo.default_normal(3, "term", "term.exe", 1))
+    assert s.json("windows").contains("\"scratchpad\":\"term\"")
+    assert s.json("state").contains("\"state\":\"visible\",\"window_id\":3")
+    let .Some(b) = p.border else { assert false; return }
+    assert b.window_id == 3
+    let switched = s.dispatch_action(.FocusWorkspace("3"))
+    assert switched.placements[0].visible && s.active_scratchpad.is_none()
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    assert s.json("state").contains("\"state\":\"hidden\",\"window_id\":3")
+}
+
+test "scratchpad focus targets the matching floating app for minimize and close" {
+    let s = scratchpad_state()
+    let c = s.config.clone()
+    c.scratchpads[0].exe = .Some("task*.exe")
+    c.scratchpads[0].class_name = .Some("normal*")
+    c.scratchpads[0].title = .Some("tools ?")
+    let _ = s.reload(move c)
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "other", "Taskmgr.exe", 1))
+    assert s.dispatch_action(.ToggleScratchpad("term")).launch.is_some()
+    let p = s.on_window_shown(WindowInfo.default_normal(2, "Tools A", "Taskmgr.exe", 1))
+    assert p.focus_window == .Some(2)
+    assert s.dispatch_action(.MinimizeFocused).minimize_window == .Some(2)
+    assert s.dispatch_action(.CloseFocused).close_window == .Some(2)
+    let _ = s.on_window_focused(1)
+    assert s.dispatch_action(.CloseFocused).close_window == .Some(1)
+}
+
+test "scratchpad focus follows its monitor without switching back to the original workspace" {
+    let s = scratchpad_state()
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "term", "term.exe", 1))
+    let _ = s.dispatch_action(.FocusWorkspace("3"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(4, "other", "app", 1))
+    let _ = s.dispatch_action(.FocusMonitor(.Right))
+    let _ = s.on_window_focused(3)
+    assert s.workspaces[s.current].name == "3"
+    assert s.workspaces[s.current].history == [4]
+    let hidden = s.dispatch_action(.ToggleScratchpad("term"))
+    assert hidden.focus_window == .Some(4)
+    assert !hidden.placements[1].visible
+}
