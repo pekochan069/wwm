@@ -18,7 +18,7 @@ test "dispatch each click in one command targeting its workspace" {
 
 priv fn display(id: u64, x: i32, dpi: u32) -> wwm_core.MonitorInfo {
     wwm_core.MonitorInfo {
-        id, name: "screen$id", dpi, is_primary: x == 0
+        id, name: "screen$id", device_id: "", dpi, is_primary: x == 0
         bounds: wwm_core.Rect.new(x, 0, 1600, 900)
         work_area: wwm_core.Rect.new(x, 10, 1600, 850)
     }
@@ -121,8 +121,8 @@ test "monitor local workspace badges focus titles fullscreen and widget switches
     let snap = BarSnapshot {
         mode: "resize", paused: true, workspace: "A", focus: 5, bar_active: true, bar_config: .None
         monitors: [
-            wwm_core.MonitorInfo { id: 77, dpi: 96, name: "one", is_primary: true, bounds: display(77, 0, 96).bounds, work_area: display(77, 0, 96).work_area },
-            wwm_core.MonitorInfo { id: 51, dpi: 144, name: "two", is_primary: false, bounds: display(51, -1600, 144).bounds, work_area: display(51, -1600, 144).work_area }
+            wwm_core.MonitorInfo { device_id: "", id: 77, dpi: 96, name: "one", is_primary: true, bounds: display(77, 0, 96).bounds, work_area: display(77, 0, 96).work_area },
+            wwm_core.MonitorInfo { device_id: "", id: 51, dpi: 144, name: "two", is_primary: false, bounds: display(51, -1600, 144).bounds, work_area: display(51, -1600, 144).work_area }
         ]
         workspaces: [
             BarWorkspace { name: "A", monitor: 0, active: true, keep_alive: true, layout: "tree", focus: 5, fullscreen: 5 },
@@ -225,4 +225,17 @@ test "fallback bar hides on a degenerate work area" {
         assert bars.len() == 1 && !bars[0].visible
         assert bars[0].rect == wwm_core.Rect.empty() && bars[0].segments.is_empty()
     }
+}
+
+test "snapshots preserve monitor identifiers and accept older monitors without them" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    let m = display(1, 0, 96)
+    m.device_id = "DISPLAY#DELA0EC#1"
+    let _ = s.on_monitors_changed([m])
+    let json = s.json("state")
+    let .Some(snapshot) = parse_snapshot(json) else { assert false; return }
+    assert snapshot.monitors[0].device_id == "DISPLAY#DELA0EC#1"
+    let old = json.replace("\"device_id\":\"DISPLAY#DELA0EC#1\",", "")
+    let .Some(legacy) = parse_snapshot(old) else { assert false; return }
+    assert legacy.monitors[0].device_id.is_empty()
 }

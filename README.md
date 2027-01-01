@@ -75,6 +75,8 @@ Gaps and padding use 96-DPI logical pixels. The parser supports the tables and o
 
 By default, the primary monitor starts on workspace 1. Secondary monitors start on workspaces 2, 3 and so on from left to right. Monitor indices still start at 0 on the left. To pin a workspace to the leftmost monitor, set `bind_monitor = 0` in its `[[workspace]]` entry.
 
+To follow a physical display when Windows renumbers monitors, run `wwm.exe --probe` (look for `id=`) or `wwmctl query monitors` (look for `device_id`). Set `bind_monitor` to the identifier in single quotes to keep backslashes literal, or use a pattern such as `bind_monitor = '*DELA0EC*'`. Matching is case-insensitive and accepts `*` and `?` against the device ID or display name. The first match from the left wins, so use a unique identifier when displays share a model. While the display is missing, the workspace uses the primary monitor and returns when the display reconnects.
+
 Press the current workspace shortcut again to return to the previous workspace. For example, starting on workspace 1, press `Alt+3` twice to visit workspace 3 and return to 1. If the previous workspace is visible on another monitor, focus returns there and both monitors keep their active workspaces.
 
 This shortcut behavior defaults to `workspace_back_and_forth = true` in `[general]`. Set it to `false` to disable it. The `workspace-back` action (alias `previous-workspace`) works either way, in a keybind or with `wwmctl workspace-back`.

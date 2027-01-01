@@ -317,10 +317,15 @@ pub struct KeyStroke {
 pub struct MonitorInfo {
     pub id: u64
     pub name: str
+    pub device_id: str
     pub bounds: Rect
     pub work_area: Rect
     pub dpi: u32
     pub is_primary: bool
+}
+
+pub fn MonitorInfo.stable_key(m: MonitorInfo) -> str {
+    if m.device_id.is_empty() { m.name.clone() } else { m.device_id.clone() }
 }
 
 /// Snapshot of a Win32 top-level window from the OS.

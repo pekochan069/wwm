@@ -387,7 +387,15 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
                 let .Some(value) = wwm_core.LayoutKind.parse(string_value(v, line)?) else { fail invalid(line, path) }
                 c.workspaces[index].layout = .Some(value)
             }
-            "[[workspace]].bind_monitor" => c.workspaces[index].bind_monitor = .Some(number(v, line, 0, 63)?)
+            "[[workspace]].bind_monitor" => {
+                if v.starts_with("\"") || v.starts_with("'") {
+                    let id = string_value(v, line)?
+                    if id.trim().is_empty() || id.len() > 256 { fail invalid(line, path) }
+                    c.workspaces[index].bind_monitor = .Some(.Id(id))
+                } else {
+                    c.workspaces[index].bind_monitor = .Some(.Index(number(v, line, 0, 63)?.to_u64()))
+                }
+            }
             "[[workspace]].keep_alive" => c.workspaces[index].keep_alive = boolean(v, line)?
             "[[rule]].name" => c.rules[index].name = string_value(v, line)?
             "[[rule]].exe" => c.rules[index].exe = .Some(string_value(v, line)?)

@@ -529,10 +529,22 @@ int wwm_win32_text(Id id, unsigned field, char *buf, size_t cap) {
   wchar_t tmp[4096] = {0};
   const wchar_t *p = tmp;
   HWND h = hwnd(id);
-  if (field == 0) {
+  if (field == 0 || field == 4) {
     MONITORINFOEXW mi = {.cbSize = sizeof mi};
-    if (GetMonitorInfoW((HMONITOR)h, (MONITORINFO *)&mi))
-      wcscpy_s(tmp, 4096, mi.szDevice);
+    if (GetMonitorInfoW((HMONITOR)h, (MONITORINFO *)&mi)) {
+      if (field == 0) {
+        wcscpy_s(tmp, 4096, mi.szDevice);
+      } else {
+        const DWORD flags[] = {EDD_GET_DEVICE_INTERFACE_NAME, 0};
+        for (size_t i = 0; i < ARRAYSIZE(flags); ++i) {
+          DISPLAY_DEVICEW dd = {.cb = sizeof dd};
+          if (EnumDisplayDevicesW(mi.szDevice, 0, &dd, flags[i]) && dd.DeviceID[0]) {
+            wcscpy_s(tmp, 4096, dd.DeviceID);
+            break;
+          }
+        }
+      }
+    }
   } else if (field == 1)
     GetWindowTextW(h, tmp, 4096);
   else if (field == 2)

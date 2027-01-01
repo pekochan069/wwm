@@ -297,7 +297,7 @@ pub layer Win32.Live: Win32 needs { Win32Ffi } {
         for i in 0..n.to_u64() {
             let r = buf[i]
             result.push(wwm_core.MonitorInfo {
-                id: r.id, name: read_text(r.id, 0), dpi: r.dpi, is_primary: r.flags != 0,
+                id: r.id, name: read_text(r.id, 0), device_id: read_text(r.id, 4), dpi: r.dpi, is_primary: r.flags != 0,
                 bounds: wwm_core.Rect.new(r.x, r.y, r.w, r.h),
                 work_area: wwm_core.Rect.new(r.left, r.top, r.right, r.bottom)
             })

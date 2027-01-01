@@ -3,7 +3,7 @@ namespace wwm_core
 pub struct Workspace {
     pub name: str
     pub home: str
-    pub bind_monitor: Option<u64>
+    pub bind_monitor: Option<MonitorBinding>
     pub monitor: u64
     pub keep_alive: bool
     pub active: bool
@@ -56,15 +56,15 @@ priv fn WmState.ensure(mut s: WmState, name: str) -> u64 {
     s.workspaces.len() - 1
 }
 
-priv fn WmState.set_binding(mut s: WmState, i: u64, binding: Option<u64>) {
+priv fn WmState.set_binding(mut s: WmState, i: u64, binding: Option<MonitorBinding>) {
     if s.workspaces[i].bind_monitor == binding { return }
     if binding.is_some() || (!s.workspaces[i].active && !s.occupied(i)) {
         s.workspaces[i].home = ""
     } else if s.workspaces[i].home.is_empty() && s.workspaces[i].monitor < s.monitors.len() {
         let m = s.workspaces[i].monitor
-        s.workspaces[i].home = s.monitors[m].name.clone()
+        s.workspaces[i].home = s.monitors[m].stable_key()
     }
-    s.workspaces[i].bind_monitor = binding
+    s.workspaces[i].bind_monitor = binding.clone()
 }
 
 priv fn WmState.configure(mut s: WmState) -> bool {
@@ -72,11 +72,10 @@ priv fn WmState.configure(mut s: WmState) -> bool {
     let configured = Set.new<u64>()
     for i in 0..s.config.workspaces.len() {
         let c = s.config.workspaces[i].clone()
-        let m: Option<u64> = if c.bind_monitor is .Some(b) { .Some(b.to_u64()) } else { .None }
         let j = s.ensure(c.name)
         let _ = configured.insert(j)
         s.workspaces[j].keep_alive = c.keep_alive
-        s.set_binding(j, m)
+        s.set_binding(j, c.bind_monitor)
         if c.layout is .Some(k) {
             if s.workspaces[j].layout != k { layout_changed = true }
             s.workspaces[j].layout = k
@@ -162,7 +161,7 @@ priv fn WmState.startup_monitor_order(s: WmState, primary: u64) -> Vec<u64> {
 
 priv fn WmState.assign_home(mut s: WmState, i: u64, m: u64) {
     s.workspaces[i].monitor = m
-    s.workspaces[i].home = s.monitors[m].name.clone()
+    s.workspaces[i].home = s.monitors[m].stable_key()
     s.workspaces[i].resume_active = false
 }
 
@@ -174,10 +173,15 @@ priv fn WmState.display_workspace(mut s: WmState, m: u64) -> u64 {
     i
 }
 
+priv fn monitor_matches_id(m: MonitorInfo, pattern: str) -> bool {
+    (!m.device_id.is_empty() && glob_match_ci(pattern, m.device_id)) ||
+        (!m.name.is_empty() && glob_match_ci(pattern, m.name))
+}
+
 pub fn WmState.on_monitors_changed(mut s: WmState, monitors: Vec<MonitorInfo>) -> ApplyPlan {
     if monitors.is_empty() { return ApplyPlan.empty() }
     for ws in mut s.workspaces {
-        if ws.active && ws.monitor < s.monitors.len() && ws.home == s.monitors[ws.monitor].name {
+        if ws.active && ws.monitor < s.monitors.len() && ws.home == s.monitors[ws.monitor].stable_key() {
             ws.resume_active = true
         }
     }
@@ -195,15 +199,22 @@ pub fn WmState.on_monitors_changed(mut s: WmState, monitors: Vec<MonitorInfo>) -
     if previous != s.monitors { s.revision += 1 }
     let primary = s.primary_monitor_index()
     for ws in mut s.workspaces {
-        if ws.bind_monitor is .Some(bound) {
+        if ws.bind_monitor is .Some(.Index(bound)) {
             if ws.home.is_empty() && bound < s.monitors.len() {
-                ws.home = s.monitors[bound].name.clone()
+                ws.home = s.monitors[bound].stable_key()
+            }
+        } else if ws.bind_monitor is .Some(.Id(pattern)) {
+            for m in s.monitors {
+                if monitor_matches_id(m, pattern) {
+                    ws.home = m.stable_key()
+                    break
+                }
             }
         }
         ws.monitor = primary
         if ws.home.is_empty() { continue }
         for m in 0..s.monitors.len() {
-            if s.monitors[m].name == ws.home { ws.monitor = m; break }
+            if s.monitors[m].stable_key() == ws.home { ws.monitor = m; break }
         }
     }
     for m in s.startup_monitor_order(primary) {
@@ -215,7 +226,7 @@ pub fn WmState.on_monitors_changed(mut s: WmState, monitors: Vec<MonitorInfo>) -
             if chosen == s.workspaces.len() && !ws.home.is_empty() { chosen = i }
         }
         for i in 0..s.workspaces.len() {
-            if s.workspaces[i].resume_active && s.workspaces[i].home == s.monitors[m].name {
+            if s.workspaces[i].resume_active && s.workspaces[i].home == s.monitors[m].stable_key() {
                 chosen = i
                 s.workspaces[i].resume_active = false
             }
@@ -286,7 +297,7 @@ priv fn WmState.activate_replacement(mut s: WmState, replacement: u64, m: u64) {
 priv fn WmState.resolve_workspace(mut s: WmState, name: str, m: u64) -> u64 {
     let dest = s.ensure(name)
     let ws = s.workspaces[dest]
-    if !ws.home.is_empty() && ws.monitor == m && ws.home == s.monitors[m].name { return dest }
+    if !ws.home.is_empty() && ws.monitor == m && ws.home == s.monitors[m].stable_key() { return dest }
     if ws.bind_monitor.is_some() || ws.active || ws.resume_active || s.occupied(dest) || (ws.keep_alive && !ws.home.is_empty()) { return dest }
     s.assign_home(dest, m)
     s.revision += 1

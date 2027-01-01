@@ -85,6 +85,7 @@ priv fn decode_snapshot(c: std.json.Cursor) -> BarSnapshot fails { std.json.Bad,
         let monitor = wwm_core.MonitorInfo {
             id: m.field("id")?.as_u64()?
             name: m.field("name")?.as_str()?
+            device_id: if m.get_field("device_id")? is .Some(id) { id.as_str()? } else { "" }
             dpi: m.field("dpi")?.decode()?
             is_primary: m.field("primary")?.as_bool()?
             bounds: rect(m.field("bounds")?)?

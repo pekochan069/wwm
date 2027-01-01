@@ -193,7 +193,7 @@ test "cycle-app follows stable workspace order across processes and window closu
 
 priv fn monitor(id: u64, x: i32, dpi: u32) -> MonitorInfo {
     let bounds = Rect.new(x, 0, 1600, 900)
-    MonitorInfo { id, name: "display$id", bounds, work_area: bounds, dpi, is_primary: x == 0 }
+    MonitorInfo { id, name: "display$id", device_id: "", bounds, work_area: bounds, dpi, is_primary: x == 0 }
 }
 
 test "tree clamps, balances, swaps and compacts nested splits" {
@@ -375,7 +375,7 @@ test "crowded columns retain positive rectangles on narrow screens" {
 
 test "monitor reattachment restores active workspace and focused window history" {
     let c = WmConfig.default_config()
-    c.workspaces[1].bind_monitor = .Some(0)
+    c.workspaces[1].bind_monitor = .Some(.Index(0))
     let s = WmState.new(move c)
     let both: Vec<MonitorInfo> = [monitor(1, -1600, 120), monitor(2, 0, 96)]
     let _ = s.on_monitors_changed(both)
@@ -1303,9 +1303,9 @@ test "workspace push keeps the destination workspace and prefers an occupied rep
 }
 
 priv fn disconnected_ninth_workspace(move c: WmConfig) -> WmState {
-    for i in 0..5 { c.workspaces[i].bind_monitor = .Some(0) }
-    c.workspaces[5].bind_monitor = .Some(1)
-    c.workspaces[8].bind_monitor = .Some(2)
+    for i in 0..5 { c.workspaces[i].bind_monitor = .Some(.Index(0)) }
+    c.workspaces[5].bind_monitor = .Some(.Index(1))
+    c.workspaces[8].bind_monitor = .Some(.Index(2))
     let s = WmState.new(move c)
     let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96), monitor(3, 3200, 96)])
     let _ = s.dispatch_action(.FocusWorkspace("9"))
@@ -1316,7 +1316,7 @@ priv fn disconnected_ninth_workspace(move c: WmConfig) -> WmState {
 
 test "reload after disconnect and push preserves the destination window" {
     let c = WmConfig.default_config()
-    for i in 6..8 { c.workspaces[i].bind_monitor = .Some(1) }
+    for i in 6..8 { c.workspaces[i].bind_monitor = .Some(.Index(1)) }
     let s = disconnected_ninth_workspace(move c)
     let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Next))
     assert s.workspaces[8].monitor == 1 && s.workspaces[8].active
@@ -1331,7 +1331,7 @@ test "reload after disconnect and push preserves the destination window" {
 
 test "reload after disconnect and swap preserves both monitors" {
     let c = WmConfig.default_config()
-    for i in 6..8 { c.workspaces[i].bind_monitor = .Some(0) }
+    for i in 6..8 { c.workspaces[i].bind_monitor = .Some(.Index(0)) }
     let s = disconnected_ninth_workspace(move c)
     let _ = s.dispatch_action(.FocusWorkspace("6"))
     let _ = s.dispatch_action(.MoveWorkspaceToMonitor(.Prev))
@@ -1350,7 +1350,7 @@ test "reload after disconnect and swap preserves both monitors" {
 
 test "sole workspace swaps with the destination active workspace" {
     let c = WmConfig.default_config()
-    for i in 1..c.workspaces.len() { c.workspaces[i].bind_monitor = .Some(1) }
+    for i in 1..c.workspaces.len() { c.workspaces[i].bind_monitor = .Some(.Index(1)) }
     let s = WmState.new(move c)
     let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
     assert s.workspaces[1].active && s.workspaces[1].monitor == 1
@@ -1546,7 +1546,7 @@ test "remote replacement reserves an empty workspace for reconnect" {
 
 test "removing a workspace stanza releases its pin and keep alive flag" {
     let c = WmConfig.default_config()
-    c.workspaces[8].bind_monitor = .Some(1)
+    c.workspaces[8].bind_monitor = .Some(.Index(1))
     c.workspaces[8].keep_alive = true
     let s = WmState.new(move c)
     let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 96)])
@@ -1561,7 +1561,7 @@ test "removing a workspace stanza releases its pin and keep alive flag" {
 
 test "unpinning a hidden fallback workspace keeps its window hidden on hotplug" {
     let c = WmConfig.default_config()
-    c.workspaces[1].bind_monitor = .Some(2)
+    c.workspaces[1].bind_monitor = .Some(.Index(2))
     let s = WmState.new(move c)
     let _ = s.on_monitors_changed([monitor(1, 0, 96)])
     let _ = s.dispatch_action(.FocusWorkspace("2"))
@@ -1576,7 +1576,7 @@ test "unpinning a hidden fallback workspace keeps its window hidden on hotplug" 
 
 test "moving a workspace preserves a disconnected replacement home" {
     let c = WmConfig.default_config()
-    c.workspaces[8].bind_monitor = .Some(2)
+    c.workspaces[8].bind_monitor = .Some(.Index(2))
     let s = WmState.new(move c)
     let screens: Vec<MonitorInfo> = [monitor(1, 0, 96), monitor(2, 1600, 96), monitor(3, 3200, 96)]
     let _ = s.on_monitors_changed(screens)
@@ -1596,7 +1596,7 @@ test "moving a workspace preserves a disconnected replacement home" {
 
 test "unavailable pin stays visible on refresh and reload" {
     let c = WmConfig.default_config()
-    c.workspaces[8].bind_monitor = .Some(2)
+    c.workspaces[8].bind_monitor = .Some(.Index(2))
     let s = WmState.new(move c)
     let screens: Vec<MonitorInfo> = [monitor(1, 0, 96)]
     let _ = s.on_monitors_changed(screens)
@@ -1613,7 +1613,7 @@ test "unavailable pin stays visible on refresh and reload" {
 
 test "unavailable pin stays active when focus is on another monitor" {
     let c = WmConfig.default_config()
-    c.workspaces[8].bind_monitor = .Some(2)
+    c.workspaces[8].bind_monitor = .Some(.Index(2))
     let s = WmState.new(move c)
     let screens: Vec<MonitorInfo> = [monitor(1, 0, 96), monitor(2, 1600, 96)]
     let _ = s.on_monitors_changed(screens)
@@ -1726,8 +1726,8 @@ test "move without follow pulls only with a focused window" {
 test "pinned and occupied eight stay on main across unpinning" {
     let s = dual_state()
     let c = s.config.clone()
-    c.workspaces[7].bind_monitor = .Some(0)
-    c.workspaces[8].bind_monitor = .Some(0)
+    c.workspaces[7].bind_monitor = .Some(.Index(0))
+    c.workspaces[8].bind_monitor = .Some(.Index(0))
     let _ = s.reload(move c)
     let _ = s.dispatch_action(.FocusMonitor(.Right))
     let _ = s.dispatch_action(.FocusWorkspace("8"))
@@ -2381,4 +2381,72 @@ test "drag preview honors fullscreen placement on a local drop" {
     let .Some(preview) = s.drag_preview(2, r.center_x(), r.center_y()) else { assert false; return }
     let after = s.on_window_moved_sized_at(info, r.center_x(), r.center_y())
     assert preview.rect == placement_rect(after, 2)
+}
+
+test "monitor and state queries expose the device identifier" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    for query in ["monitors", "state"] {
+        assert s.json(query).contains("\"device_id\":\"\"")
+    }
+}
+
+priv fn physical_monitor(id: u64, x: i32, device: str) -> MonitorInfo {
+    let m = monitor(id, x, 96)
+    m.name = "\\\\.\\DISPLAY$id"
+    m.device_id = device.clone()
+    m
+}
+
+test "identifier bindings follow a renamed display through swaps and reconnects" {
+    for pattern in ["DISPLAY#DELA0EC#1", "*dela0ec*"] {
+        let c = WmConfig.default_config()
+        c.workspaces[8].bind_monitor = .Some(.Id(pattern.clone()))
+        let s = WmState.new(move c)
+        let target = "DISPLAY#DELA0EC#1"
+        let _ = s.on_monitors_changed([physical_monitor(1, 0, "main"), physical_monitor(2, 1600, target)])
+        assert s.workspaces[8].active && s.workspaces[8].monitor == 1
+        let _ = s.on_window_shown(WindowInfo.default_normal(42, "A", "app", 2))
+        let primary = physical_monitor(2, 0, "main")
+        let swapped = s.on_monitors_changed([primary.clone(), physical_monitor(1, -1600, target)])
+        assert s.workspaces[8].active && s.workspaces[8].monitor == 0
+        assert swapped.placements[0].visible_rect.x == -1592
+        let _ = s.on_monitors_changed([primary.clone()])
+        assert s.workspaces[8].monitor == 0 && s.workspaces[8].home == target
+        let p = s.on_monitors_changed([primary.clone(), physical_monitor(7, 1600, target)])
+        assert s.workspaces[8].active && s.workspaces[8].monitor == 1
+        assert s.workspaces[8].focus() == 42 && s.windows[0].ws == 8
+        assert p.placements[0].visible && p.placements[0].visible_rect.x == 1608
+    }
+}
+
+test "missing identifier uses primary until the matching monitor arrives" {
+    let c = WmConfig.default_config()
+    c.workspaces[8].bind_monitor = .Some(.Id("dock"))
+    let s = WmState.new(move c)
+    let left = physical_monitor(1, -1600, "left")
+    let primary = physical_monitor(2, 0, "main")
+    let _ = s.on_monitors_changed([left.clone(), primary.clone()])
+    assert s.workspaces[8].monitor == 1 && s.workspaces[8].home.is_empty()
+    let _ = s.dispatch_action(.FocusWorkspace("9"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(42, "A", "app", 2))
+    let p = s.on_monitors_changed([left, primary, physical_monitor(3, 1600, "DOCK")])
+    assert s.current == 8 && s.workspaces[8].active && s.workspaces[8].monitor == 2
+    assert p.placements[0].visible && p.placements[0].visible_rect.x == 1608
+}
+
+test "reload changes an index to an identifier then releases the pin with windows intact" {
+    let c = WmConfig.default_config()
+    c.workspaces[0].bind_monitor = .Some(.Index(0))
+    let s = WmState.new(c.clone())
+    let _ = s.on_monitors_changed([physical_monitor(1, 0, "main"), physical_monitor(2, 1600, "dock")])
+    let _ = s.on_window_shown(WindowInfo.default_normal(42, "A", "app", 1))
+    c.workspaces[0].bind_monitor = .Some(.Id("*display2"))
+    let moved = s.reload(c.clone())
+    assert s.workspaces[0].home == "dock" && moved.placements[0].visible_rect.x == 1608
+    c.workspaces[0].bind_monitor = .None
+    let released = s.reload(move c)
+    assert s.workspaces[0].bind_monitor.is_none() && s.workspaces[0].active
+    assert s.workspaces[0].focus() == 42 && s.windows[0].ws == 0
+    assert released.placements[0].visible && released.placements[0].visible_rect.x == 1608
 }

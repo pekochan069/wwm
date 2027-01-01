@@ -299,7 +299,7 @@ test "inspection routes focused all and checked HWNDs" {
     assert route(s, request_line("inspect all")).body == "{\"windows\":[]}"
     let bounds = wwm_core.Rect.new(0, 0, 1920, 1080)
     let _ = s.on_monitors_changed([wwm_core.MonitorInfo {
-        id: 1, name: "display", bounds, work_area: bounds, dpi: 96, is_primary: true
+        id: 1, name: "display", device_id: "", bounds, work_area: bounds, dpi: 96, is_primary: true
     }])
     let _ = s.on_window_shown(wwm_core.WindowInfo.default_normal(42, "editor", "app.exe", 1))
     for cmd in ["inspect", "inspect focused"] {
