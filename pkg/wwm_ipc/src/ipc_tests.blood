@@ -383,3 +383,30 @@ test "oversized inspection returns a framed error over loopback" {
         assert buf.to_str()? == "{\"error\":\"response too large\"}\n"
     }
 }
+
+test "oversized bar update returns a framed error over loopback" {
+    provide { std.sys.Net.Live } {
+        let server = Server.open(0)?
+        defer server.close()
+        let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+        let stream = BarStream.open(server.port()?)?
+        defer stream.close()
+        let chunk = ""
+        for _ in 0..1024 { chunk.push("x") }
+        for step in 0..3 {
+            if step == 1 {
+                for _ in 0..1024 { s.mode.push(chunk) }
+            } else { s.mode = "default" }
+            s.revision += 1
+            server.sync_bar(s)
+            let expected = if step == 1 { "{\"error\":\"response too large\"}" } else { s.json("state") }
+            let received: Option<str> = .None
+            for _ in 0..1000 {
+                let _ = server.poll(s)
+                received = stream.poll_line()
+                if received.is_some() { break }
+            }
+            assert received == .Some(expected)
+        }
+    }
+}

@@ -230,6 +230,7 @@ pub fn Server.sync_bar(mut server: Server, s: wwm_core.WmState) {
     server.bar_revision = s.revision
     if !server.has_bar_peers() { return }
     let snapshot = s.json("state")
+    if snapshot.len() + 1 > 1048576 { snapshot = "{\"error\":\"response too large\"}" }
     for p in mut server.peers {
         // The initial subscription reply already carries its current revision.
         if p.bar && p.bar_revision != s.revision {
