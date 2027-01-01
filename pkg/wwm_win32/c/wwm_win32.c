@@ -754,7 +754,7 @@ static BOOL read_records(FILE *file, DWORD *owner, RecoveryList *list) {
     while (n && strchr(" \t\r", line[n - 1]))
       --n;
     line[n] = 0;
-    const char *s = line + strspn(line, " \t");
+    const char *s = line + strspn(line, " \t\r");
     if (!*s)
       continue;
     if (stage == 0) {
