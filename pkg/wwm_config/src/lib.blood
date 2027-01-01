@@ -92,6 +92,7 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
         return match text {
             "flip" => .Some(.Flip(.Parent))
             "cycle-app" => .Some(.CycleApp { forward: true })
+            "workspace-back" | "previous-workspace" => .Some(.FocusPreviousWorkspace)
             "cycle-layout" => .Some(.CycleLayout)
             "toggle-split" => .Some(.ToggleSplitAxis)
             "toggle-floating" => .Some(.ToggleFloating)
@@ -293,6 +294,7 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
             }
             "[general].master_ratio_permille" => c.master_ratio_permille = number(v, line, 1, 999)?
             "[general].auto_split_longest_side" => c.auto_split_longest_side = boolean(v, line)?
+            "[general].workspace_back_and_forth" => c.workspace_back_and_forth = boolean(v, line)?
             "[general].focus_follows_mouse" => c.focus_follows_mouse = boolean(v, line)?
             "[general].cursor_follows_focus" => c.cursor_follows_focus = boolean(v, line)?
             "[general].hide_method" => {

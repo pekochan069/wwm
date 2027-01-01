@@ -4,6 +4,7 @@
 default_layout = "tree" # dwindle, master_stack, columns, monocle
 master_ratio_permille = 550
 auto_split_longest_side = true
+workspace_back_and_forth = true
 focus_follows_mouse = false
 cursor_follows_focus = false # move cursor to window center on focus change
 hide_method = "hide" # offscreen or cloak

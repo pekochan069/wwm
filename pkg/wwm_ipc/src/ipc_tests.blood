@@ -266,3 +266,10 @@ test "help routes directly and through dispatch" {
         assert route(s, request_line(cmd)).action == .Some(.ToggleHelp)
     }
 }
+
+test "previous workspace routes directly and through dispatch" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    for cmd in ["workspace-back", "previous-workspace", "dispatch workspace-back", "dispatch previous-workspace"] {
+        assert route(s, request_line(cmd)).action == .Some(.FocusPreviousWorkspace)
+    }
+}

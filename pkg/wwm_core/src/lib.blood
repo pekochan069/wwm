@@ -392,6 +392,7 @@ pub enum Action {
     MinimizeFocused
     CloseFocused
     FocusWorkspace(str)
+    FocusPreviousWorkspace
     MoveToWorkspace(str)
     MoveAndFollowWorkspace(str)
     FocusMonitor(Direction)

@@ -113,6 +113,7 @@ pub fn WmState.json(s: WmState, query: str) -> str {
         w.field_bool("animation_enabled", s.config.animation.enabled)
         w.field_bool("cursor_follows_focus", s.config.cursor_follows_focus)
         w.field_str("workspace", s.workspaces[s.current].name)
+        w.field("previous_workspace", s.previous_workspace)
         w.field_u64("focus", s.workspaces[s.current].focus())
     }
     if query == "state" || query == "monitors" {

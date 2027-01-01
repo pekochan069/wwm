@@ -160,6 +160,7 @@ pub struct WmConfig {
     pub default_layout: LayoutKind
     pub master_ratio_permille: i32
     pub auto_split_longest_side: bool
+    pub workspace_back_and_forth: bool
     pub focus_follows_mouse: bool
     pub cursor_follows_focus: bool
     pub hide_method: HideMethod
@@ -255,6 +256,7 @@ pub fn WmConfig.default_config() -> WmConfig {
         default_layout: .Tree
         master_ratio_permille: 550
         auto_split_longest_side: true
+        workspace_back_and_forth: true
         focus_follows_mouse: false
         cursor_follows_focus: false
         hide_method: .Hide
