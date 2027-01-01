@@ -1,0 +1,95 @@
+namespace wwm_core
+
+@derive(Copy, Eq, Show)
+pub struct RecoveryEntry {
+    pub window_id: u64
+    pub pid: u32
+    pub method: HideMethod
+    pub saved_rect: Rect
+    pub decorated: bool
+    pub original_color: u32
+    pub original_corner: u32
+}
+
+@derive(Eq, Show)
+pub struct RecoveryLedger {
+    pub owner_pid: u32
+    pub entries: Vec<RecoveryEntry>
+}
+
+pub fn RecoveryLedger.encode(ledger: RecoveryLedger) -> str {
+    let text = "wwm-recovery-v1\nowner ${ledger.owner_pid}\n"
+    for e in ledger.entries {
+        let code: u32 = match e.method { .Hide => 1, .Offscreen => 2, .Cloak => 3 }
+        let decorated: u32 = if e.decorated { 1 } else { 0 }
+        let r = e.saved_rect
+        text.push("${e.window_id} ${e.pid} $code ${r.x} ${r.y} ${r.right()} ${r.bottom()} $decorated ${e.original_color} ${e.original_corner}\n")
+    }
+    text
+}
+
+priv fn decode_ledger(text: str) -> RecoveryLedger fails { std.Malformed, std.Overflow } {
+    let lines = text.lines().filter { line => !line.trim().is_empty() }
+    if text.contains("+") || lines.len() < 2 || lines[0].trim() != "wwm-recovery-v1" { fail std.Malformed { at: 0 } }
+    let owner = lines[1].trim().split(" ")
+    if owner.len() != 2 || owner[0] != "owner" { fail std.Malformed { at: 0 } }
+    let ledger = RecoveryLedger { owner_pid: std.num.parse_u32(owner[1])?, entries: [] }
+    for i in 2..lines.len() {
+        let f = lines[i].trim().split(" ")
+        if f.len() != 10 { fail std.Malformed { at: 0 } }
+        let method: HideMethod = match f[2] {
+            "1" => .Hide
+            "2" => .Offscreen
+            "3" => .Cloak
+            _ => fail std.Malformed { at: 0 }
+        }
+        let x = std.num.parse_i32(f[3])?
+        let y = std.num.parse_i32(f[4])?
+        let w = std.num.parse_i32(f[5])?.to_i64() - x.to_i64()
+        let h = std.num.parse_i32(f[6])?.to_i64() - y.to_i64()
+        if w < std.i32.MIN.to_i64() || w > std.i32.MAX.to_i64() ||
+            h < std.i32.MIN.to_i64() || h > std.i32.MAX.to_i64() { fail std.Malformed { at: 0 } }
+        if f[7] != "0" && f[7] != "1" { fail std.Malformed { at: 0 } }
+        ledger.entries.push(RecoveryEntry { window_id: std.num.parse_u64(f[0])?, pid: std.num.parse_u32(f[1])?,
+            method, saved_rect: Rect.new(x, y, w.to_i32(), h.to_i32()), decorated: f[7] == "1",
+            original_color: std.num.parse_u32(f[8])?, original_corner: std.num.parse_u32(f[9])? })
+    }
+    ledger
+}
+
+pub fn RecoveryLedger.parse(text: str) -> Option<RecoveryLedger> {
+    .Some(decode_ledger(text) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None })
+}
+
+@derive(Copy)
+pub struct RecoverySnapshot {
+    pub window_id: u64
+    pub live_pid: u32
+    pub is_visible: bool
+    pub current_rect: Rect
+    pub on_monitor: bool
+    pub is_cloaked: bool
+}
+
+pub fn should_restore_window(entry: RecoveryEntry, snapshot: RecoverySnapshot) -> bool {
+    if snapshot.live_pid == 0 || snapshot.live_pid != entry.pid { return false }
+    match entry.method {
+        .Hide => !snapshot.is_visible
+        .Offscreen => !snapshot.on_monitor || snapshot.current_rect.x <= -30000 || snapshot.current_rect.y <= -30000
+        .Cloak => snapshot.is_cloaked
+    }
+}
+
+pub fn plan_recovery(ledger: RecoveryLedger, snapshots: Vec<RecoverySnapshot>) -> Vec<RecoveryEntry> {
+    let plan: Vec<RecoveryEntry> = []
+    for e in ledger.entries {
+        for s in snapshots {
+            if s.window_id != e.window_id { continue }
+            if should_restore_window(e, s) {
+                plan.push(e)
+            }
+            break
+        }
+    }
+    plan
+}

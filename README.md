@@ -24,6 +24,10 @@ Use `--init-config [PATH]` to write the starter file. It defaults to `wwm.toml` 
 
 Test live management on a disposable desktop first. Running `wwm.exe` validates the config, starts one background instance per Windows session and waits up to five seconds for startup. Use `--foreground` or `-f` to keep console diagnostics and Ctrl+C available.
 
+If wwm crashes, the next startup automatically restores windows it hid, moved offscreen or cloaked. To recover without restarting the daemon, run `.\wwm.exe --recover` or `.\wwmctl.exe recover` while wwm is stopped. The latter prints the count as JSON. Both commands refuse to run while the daemon is active.
+
+Recovery checks the window handle and process ID in `%LOCALAPPDATA%\wwm\recovery.state` and only reverses the recorded action if the window is still concealed. It leaves unrelated windows alone. A clean shutdown restores the windows and removes the ledger.
+
 Right-click the tray icon to toggle Animations, Square Corners, Cursor Follows Focus or Start with Windows. You can also pause tiling, reload config, reconcile windows or quit. Hover for the workspace and layout. Double-click to pause or resume. While paused, the icon turns amber and only resume, toggle-pause and quit bindings are intercepted. Resuming rescans windows.
 
 ```powershell

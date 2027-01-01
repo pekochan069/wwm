@@ -2128,3 +2128,44 @@ test "previous workspace is a no-op without history or when the destination is m
     let _ = s.dispatch_action(.FocusPreviousWorkspace)
     assert s.current == 0 && s.revision == rev && s.workspaces.len() == 9
 }
+
+priv fn recovery_entry(id: u64, method: HideMethod) -> RecoveryEntry {
+    RecoveryEntry { window_id: id, pid: 42, method, saved_rect: Rect.new(-20, 5, 200, 90),
+        decorated: id == 1, original_color: 4294967295, original_corner: 2 }
+}
+
+test "recovery ledger round trips native edges and method codes" {
+    let ledger = RecoveryLedger { owner_pid: 9, entries: [
+        recovery_entry(1, .Hide), recovery_entry(2, .Offscreen), recovery_entry(3, .Cloak)] }
+    let wire = "wwm-recovery-v1\nowner 9\n1 42 1 -20 5 180 95 1 4294967295 2\n2 42 2 -20 5 180 95 0 4294967295 2\n3 42 3 -20 5 180 95 0 4294967295 2\n"
+    assert ledger.encode() == wire
+    assert RecoveryLedger.parse("\n$wire\n") == .Some(ledger)
+}
+
+test "recovery ledger rejects malformed lines and overflowing edges" {
+    for text in ["bad\nowner 9", "wwm-recovery-v1", "wwm-recovery-v1\nowner abc"] {
+        assert RecoveryLedger.parse(text).is_none()
+    }
+    for row in ["1 42", "1 42 4 0 0 1 1 0 0 0", "1 42 1 0 0 1 1 2 0 0",
+        "1 42 1 0 0 1 1 0 0 0 extra", "1 42 1 -2147483648 0 1 1 0 0 0",
+        "1 42 1 0 0 1 1 0 4294967296 0", "1 42 1 +1 0 1 1 0 0 0"] {
+        assert RecoveryLedger.parse("wwm-recovery-v1\nowner 9\n$row").is_none()
+    }
+}
+
+priv fn snapshot(id: u64, pid: u32, visible: bool, on_monitor: bool, cloaked: bool) -> RecoverySnapshot {
+    RecoverySnapshot { window_id: id, live_pid: pid, is_visible: visible,
+        current_rect: Rect.new(5, 5, 100, 90), on_monitor, is_cloaked: cloaked }
+}
+
+test "recovery plan requires matching windows and remaining concealment" {
+    let ledger = RecoveryLedger { owner_pid: 9, entries: [
+        recovery_entry(1, .Hide), recovery_entry(2, .Offscreen), recovery_entry(3, .Cloak),
+        recovery_entry(4, .Hide), recovery_entry(5, .Offscreen), recovery_entry(6, .Cloak),
+        recovery_entry(7, .Hide), recovery_entry(8, .Hide), recovery_entry(9, .Hide)] }
+    let snapshots: Vec<RecoverySnapshot> = [snapshot(3, 42, true, true, true), snapshot(1, 42, false, true, false),
+        snapshot(2, 42, true, false, false), snapshot(4, 42, true, true, false),
+        snapshot(5, 42, true, true, false), snapshot(6, 42, true, true, false),
+        snapshot(7, 43, false, true, false), snapshot(8, 0, false, true, false)]
+    assert plan_recovery(ledger, snapshots) == [ledger.entries[0], ledger.entries[1], ledger.entries[2]]
+}
