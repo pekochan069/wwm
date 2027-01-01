@@ -152,7 +152,8 @@ priv fn Desktop.refresh(mut d: Desktop) needs { wwm_win32.Win32, std.sys.Clock, 
     let monitors = wwm_win32.Win32.list_monitors()
     if monitors.is_empty() { return }
     let _ = d.state.on_monitors_changed(monitors)
-    let _ = d.state.reconcile(wwm_win32.Win32.list_windows())
+    let reconciled = d.state.reconcile(wwm_win32.Win32.list_windows())
+    if reconciled.focus_window.is_some() { d.apply(reconciled); return }
     let fg = wwm_win32.Win32.foreground()
     d.pointer.foreground(fg)
     let p = d.state.on_window_focused(fg)
@@ -307,6 +308,7 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
             d.state.on_window_title_changed(id, info.title)
             d.state.windows[i].info.rect = info.rect
             d.state.windows[i].info.frame_insets = info.frame_insets
+            if d.state.claim_launching_scratchpad(id) is .Some(claim) { d.apply(claim) }
         }
         return
     }
