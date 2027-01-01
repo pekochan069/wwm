@@ -29,6 +29,7 @@ pub struct WmState {
     pub monitors: Vec<MonitorInfo>
     pub workspaces: Vec<Workspace>
     pub windows: Vec<Managed>
+    pub minimized_stack: Vec<u64>
     pub current: u64
     pub previous_workspace: Option<str>
     pub bar_active: bool
@@ -39,7 +40,7 @@ pub struct WmState {
 }
 
 pub fn WmState.new(move config: WmConfig) -> WmState {
-    let s = WmState { config, monitors: [], workspaces: [], windows: [], current: 0, previous_workspace: .None, bar_active: false, revision: 1, paused: false, mode: "default", events: [] }
+    let s = WmState { config, monitors: [], workspaces: [], windows: [], minimized_stack: [], current: 0, previous_workspace: .None, bar_active: false, revision: 1, paused: false, mode: "default", events: [] }
     let _ = s.configure()
     s
 }
@@ -389,6 +390,7 @@ pub fn WmState.on_window_shown(mut s: WmState, info: WindowInfo) -> ApplyPlan {
     let floating = decision.initial_state == .Floating
     let i = s.windows.len()
     s.windows.push(Managed { info: info.clone(), ws: j, floating, saved, decision })
+    if info.is_minimized { s.remember_minimized(info.id) }
     s.attach(i, j)
     s.revision += 1
     s.events.push(.WindowManaged { window_id: info.id, workspace: s.workspaces[j].name.clone() })
@@ -403,6 +405,7 @@ priv fn WmState.after_detach(mut s: WmState, focused: bool) -> ApplyPlan {
 }
 
 priv fn WmState.unmanage_window(mut s: WmState, id: u64) {
+    erase(mut s.minimized_stack, id)
     let i = s.index(id)
     if i < s.windows.len() {
         let j = s.windows[i].ws
@@ -443,6 +446,11 @@ pub fn WmState.on_window_focused(mut s: WmState, id: u64) -> ApplyPlan {
     s.plan()
 }
 
+priv fn WmState.remember_minimized(mut s: WmState, id: u64) {
+    erase(mut s.minimized_stack, id)
+    s.minimized_stack.push(id)
+}
+
 pub fn WmState.on_window_minimized(mut s: WmState, id: u64) -> ApplyPlan {
     let focused = id != 0 && s.workspaces[s.current].focus() == id
     let i = s.index(id)
@@ -451,19 +459,25 @@ pub fn WmState.on_window_minimized(mut s: WmState, id: u64) -> ApplyPlan {
         let j = s.windows[i].ws
         s.workspaces[j].detach(id)
         s.windows[i].info.is_minimized = true
+        s.remember_minimized(id)
     }
     s.after_detach(focused)
 }
 
 pub fn WmState.on_window_restored(mut s: WmState, info: WindowInfo) -> ApplyPlan {
+    erase(mut s.minimized_stack, info.id)
     let i = s.index(info.id)
     if i == s.windows.len() { return s.on_window_shown(info) }
     if s.windows[i].info.is_minimized {
         s.revision += 1
         let j = s.windows[i].ws
         s.windows[i].info = info.clone()
-        s.windows[i].floating = classify_window(info, s.config.rules).initial_state == .Floating || s.windows[i].floating
+        s.windows[i].info.is_minimized = false
+        s.windows[i].floating = classify_window(s.windows[i].info, s.config.rules).initial_state == .Floating || s.windows[i].floating
         s.attach(i, j)
+        let p = s.plan()
+        if j == s.current { p.focus_window = .Some(info.id) }
+        return p
     }
     s.plan()
 }
@@ -755,6 +769,19 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
         .Reconcile => p.reconcile_requested = true
         .Launch(spec) => p.launch = .Some(spec.clone())
         .Exec(cmd) => p.launch = .Some(LaunchSpec { command: cmd.clone(), args: "", dir: "" })
+        .RestoreMinimized => {
+            while s.minimized_stack.try_pop() is .Some(target_id) {
+                let i = s.index(target_id)
+                if i == s.windows.len() || !s.windows[i].info.is_minimized { continue }
+                s.windows[i].info.is_minimized = false
+                s.revision += 1
+                let ws = s.windows[i].ws
+                s.attach(i, ws)
+                if ws != s.current { s.select(ws) }
+                p.restore_window = .Some(target_id)
+                break
+            }
+        }
         .MinimizeFocused => { if id != 0 { p.minimize_window = .Some(id) } }
         .CloseFocused => { if id != 0 { p.close_window = .Some(id) } }
         .EnterMode(mode) => s.set_mode(mode)
@@ -874,9 +901,11 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
     layout.reconcile_requested = p.reconcile_requested
     layout.toggle_help = p.toggle_help
     layout.minimize_window = p.minimize_window
+    layout.restore_window = p.restore_window
     layout.close_window = p.close_window
     layout.launch = p.launch
-    if next != 0 && (next != id || s.current != j || s.workspaces[s.current].monitor != m || action == .ToggleFullscreen) { layout.focus_window = .Some(next) }
+    if p.restore_window is .Some(target_id) { layout.focus_window = .Some(target_id) }
+    else if next != 0 && (next != id || s.current != j || s.workspaces[s.current].monitor != m || action == .ToggleFullscreen) { layout.focus_window = .Some(next) }
     layout
 }
 

@@ -118,6 +118,7 @@ pub fn Action.describe(a: Action) -> str {
         .ToggleFloating => "Toggle floating"
         .ToggleFullscreen => "Toggle fullscreen"
         .MinimizeFocused => "Minimize window"
+        .RestoreMinimized => "Restore minimized window"
         .CloseFocused => "Close window"
         .FocusWorkspace(name) => "Workspace $name"
         .FocusPreviousWorkspace => "Previous workspace"
@@ -167,7 +168,7 @@ priv fn default_section_index(action: Action) -> u64 {
         .FocusDir(_) | .MoveDir(_) | .SwapDir(_) | .Flip(_) => 0
         .FocusWorkspace(_) | .FocusPreviousWorkspace | .MoveToWorkspace(_) | .MoveAndFollowWorkspace(_) => 1
         .FocusMonitor(_) | .MoveWindowToMonitor(_) | .MoveWorkspaceToMonitor(_) => 2
-        .ToggleFloating | .ToggleFullscreen | .MinimizeFocused | .CloseFocused |
+        .ToggleFloating | .ToggleFullscreen | .MinimizeFocused | .RestoreMinimized | .CloseFocused |
         .ToggleSplitAxis | .SetSplitAxis(_) | .CycleLayout | .CycleLayoutWorkspace(_) |
         .SetLayout(_) | .BalanceTree | .Resize { .. } | .EnterMode(_) | .ExitMode => 3
         .Launch(_) | .Exec(_) => 4

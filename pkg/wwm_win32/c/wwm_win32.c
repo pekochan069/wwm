@@ -1347,6 +1347,12 @@ void wwm_win32_help_show(const RawHelpHeader *hdr, const RawHelpRow *rows,
   help_activating = FALSE;
 }
 
+void wwm_win32_restore_window(Id id) {
+  HWND h = hwnd(id);
+  if (IsWindow(h) && IsIconic(h))
+    ShowWindow(h, SW_RESTORE);
+}
+
 void wwm_win32_minimize_window(Id id) {
   HWND h = hwnd(id);
   if (IsWindow(h) && !IsIconic(h))
