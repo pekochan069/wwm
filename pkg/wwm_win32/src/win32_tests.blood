@@ -92,18 +92,19 @@ test "focus point stays inside negative one pixel bounds" {
 
 test "native recovery only restores matching windows still concealed" {
     provide { Win32Ffi } {
-        assert Win32Ffi.recovery_should_restore(1, 1, 7, 7, 0, 0, 0, 1, 0) == 1
-        assert Win32Ffi.recovery_should_restore(1, 1, 7, 7, 1, 0, 0, 1, 0) == 0
-        assert Win32Ffi.recovery_should_restore(1, 0, 7, 7, 0, 0, 0, 1, 0) == 0
-        assert Win32Ffi.recovery_should_restore(1, 1, 0, 0, 0, 0, 0, 1, 0) == 0
-        assert Win32Ffi.recovery_should_restore(2, 1, 7, 8, 1, 0, 0, 0, 0) == 0
-        assert Win32Ffi.recovery_should_restore(2, 1, 7, 7, 1, 0, 0, 0, 0) == 1
-        assert Win32Ffi.recovery_should_restore(2, 1, 7, 7, 1, -30000, 0, 1, 0) == 1
-        assert Win32Ffi.recovery_should_restore(2, 1, 7, 7, 1, 0, -30000, 1, 0) == 1
-        assert Win32Ffi.recovery_should_restore(2, 1, 7, 7, 1, -29999, 0, 1, 0) == 0
-        assert Win32Ffi.recovery_should_restore(3, 1, 7, 7, 1, 0, 0, 1, 1) == 1
-        assert Win32Ffi.recovery_should_restore(3, 1, 7, 7, 1, 0, 0, 1, 0) == 0
-        assert Win32Ffi.recovery_should_restore(4, 1, 7, 7, 0, 0, 0, 0, 1) == 0
+        assert Win32Ffi.recovery_should_restore(1, 1, 7, 7, 0, 0, 0, 1, 0, 0) == 0
+        assert Win32Ffi.recovery_should_restore(1, 1, 7, 7, 0, 0, 0, 1, 0, 1) == 1
+        assert Win32Ffi.recovery_should_restore(1, 1, 7, 7, 1, 0, 0, 1, 0, 1) == 0
+        assert Win32Ffi.recovery_should_restore(1, 0, 7, 7, 0, 0, 0, 1, 0, 1) == 0
+        assert Win32Ffi.recovery_should_restore(1, 1, 0, 0, 0, 0, 0, 1, 0, 1) == 0
+        assert Win32Ffi.recovery_should_restore(2, 1, 7, 8, 1, 0, 0, 0, 0, 1) == 0
+        assert Win32Ffi.recovery_should_restore(2, 1, 7, 7, 1, 0, 0, 0, 0, 1) == 1
+        assert Win32Ffi.recovery_should_restore(2, 1, 7, 7, 1, -30000, 0, 1, 0, 1) == 1
+        assert Win32Ffi.recovery_should_restore(2, 1, 7, 7, 1, 0, -30000, 1, 0, 1) == 1
+        assert Win32Ffi.recovery_should_restore(2, 1, 7, 7, 1, -29999, 0, 1, 0, 1) == 0
+        assert Win32Ffi.recovery_should_restore(3, 1, 7, 7, 1, 0, 0, 1, 1, 1) == 1
+        assert Win32Ffi.recovery_should_restore(3, 1, 7, 7, 1, 0, 0, 1, 0, 1) == 0
+        assert Win32Ffi.recovery_should_restore(4, 1, 7, 7, 0, 0, 0, 0, 1, 1) == 0
     }
 }
 
@@ -111,9 +112,51 @@ test "native recovery consumes an isolated ledger with nonexistent windows" {
     provide { std.sys.Host, Win32Ffi } {
         let path = "wwm-recovery-test-${std.sys.Clock.now()}.tmp"
         assert !std.sys.Fs.exists(path)?
-        std.sys.write_text(path, "wwm-recovery-v1\nowner 123\n0 4294967295 1 0 0 10 10 0 0 0\n")?
+        std.sys.write_text(path, "wwm-recovery-v2\nowner 123\n0 4294967295 1 0 0 10 10 0 0 0 101\n")?
         assert Win32Ffi.recover_path(std.bytes.of_str(path)) == 0
         assert !std.sys.Fs.exists(path)?
         assert Win32Ffi.recover_path(std.bytes.of_str(path)) == 0
+    }
+}
+
+test "native recovery roundtrip verifies window ownership and cleanup" {
+    provide { std.sys.Host, Win32Ffi } {
+        let path = "wwm-roundtrip-${std.sys.Clock.now()}.tmp"
+        assert !std.sys.Fs.exists(path)?
+        assert Win32Ffi.recovery_test_roundtrip(std.bytes.of_str(path)) == 1
+    }
+}
+
+test "native recovery retains only unresolved windows for retry" {
+    provide { std.sys.Host, Win32Ffi } {
+        let path = "wwm-retry-${std.sys.Clock.now()}.tmp"
+        assert !std.sys.Fs.exists(path)?
+        assert Win32Ffi.recovery_test_retry(std.bytes.of_str(path)) == 1
+    }
+}
+
+test "native recovery preserves malformed ledgers" {
+    provide { std.sys.Host, Win32Ffi } {
+        let path = "wwm-malformed-${std.sys.Clock.now()}.tmp"
+        assert !std.sys.Fs.exists(path)?
+        let header = "wwm-recovery-v2\nowner 123\n"
+        for bad in ["wwm-recovery-v2\n0 42 1 0 0 1 1 0 0 0 101\n", "${header}0 42 1 0 0 1 1 0 0 0 0\n",
+            "${header}0 42 1 0 0 1 1 0 0 0 101 junk\n", "${header}0 42 1 0 0 1 1 0 0 0 18446744073709551616"] {
+            std.sys.write_text(path, bad)?
+            assert Win32Ffi.recover_path(std.bytes.of_str(path)) == 0
+            assert std.sys.Fs.exists(path)?
+            assert std.sys.Fs.read_text(path)? == bad
+        }
+        std.sys.write_text(path, header)?
+        assert Win32Ffi.recover_path(std.bytes.of_str(path)) == 0
+        assert !std.sys.Fs.exists(path)?
+    }
+}
+
+test "native recovery refuses concealment when the ledger cannot be written" {
+    provide { std.sys.Host, Win32Ffi } {
+        let path = "wwm-conceal-${std.sys.Clock.now()}.tmp"
+        assert !std.sys.Fs.exists(path)?
+        assert Win32Ffi.recovery_test_conceal(std.bytes.of_str(path)) == 1
     }
 }

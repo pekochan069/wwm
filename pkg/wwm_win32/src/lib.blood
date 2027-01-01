@@ -103,9 +103,12 @@ priv struct RawHelpHeader {
 
 priv extern service Win32Ffi {
     fn recover_default() -> i32 = "wwm_win32_recover_default"
+    fn recovery_test_conceal(path: [u8]) -> i32 = "wwm_win32_recovery_test_conceal"
+    fn recovery_test_retry(path: [u8]) -> i32 = "wwm_win32_recovery_test_retry"
+    fn recovery_test_roundtrip(path: [u8]) -> i32 = "wwm_win32_recovery_test_roundtrip"
     fn recover_path(path: [u8]) -> i32 = "wwm_win32_recover_path"
     fn recovery_should_restore(method: u32, is_window: u32, live_pid: u32, entry_pid: u32,
-        is_visible: u32, cur_left: i32, cur_top: i32, on_monitor: u32, cloaked: u32) -> i32 = "wwm_win32_recovery_should_restore"
+        is_visible: u32, cur_left: i32, cur_top: i32, on_monitor: u32, cloaked: u32, token_matches: u32) -> i32 = "wwm_win32_recovery_should_restore"
     fn focus_point(l: i32, t: i32, r: i32, b: i32, fl: i32, ft: i32, fr: i32, fb: i32,
         has_frame: u32, @ptr mut out: [FocusPoint]) -> i32 = "wwm_win32_focus_point"
     fn border_geometry(x: i32, y: i32, w: i32, h: i32, width: i32, cx: i32, cy: i32, cw: i32, ch: i32,
@@ -199,7 +202,6 @@ pub service Win32 default Win32.Live {
     fn hide_console()
     fn is_running() -> bool
     fn recover_default() -> i32
-    fn recover_path(path: str) -> i32
     fn spawn_background(config_path: str, explicit_config: bool) -> i32
     fn bar_start(port: u16, config_path: str, explicit_config: bool) -> bool
     fn bar_running() -> bool
@@ -255,7 +257,6 @@ pub layer Win32.Live: Win32 needs { Win32Ffi } {
     fn hide_console() { Win32Ffi.hide_console() }
     fn is_running() -> bool { Win32Ffi.is_running() != 0 }
     fn recover_default() -> i32 { Win32Ffi.recover_default() }
-    fn recover_path(path: str) -> i32 { Win32Ffi.recover_path(std.bytes.of_str(path)) }
     fn spawn_background(config_path: str, explicit_config: bool) -> i32 {
         Win32Ffi.spawn_background(std.bytes.of_str(config_path), flag(explicit_config))
     }

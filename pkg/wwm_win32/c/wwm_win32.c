@@ -11,6 +11,7 @@
 #include <shellapi.h>
 #include <limits.h>
 #include <errno.h>
+#include <io.h>
 #include <objbase.h>
 #include <stdio.h>
 #include <wctype.h>
@@ -352,16 +353,23 @@ typedef struct Record {
   HWND h;
   DWORD pid;
   unsigned hidden;
+  uint64_t token;
   DWORD original_color, original_corner;
   RECT saved;
   BOOL decorated, border_set;
   struct Record *next;
 } Record;
 static Record *records;
+static const wchar_t recovery_token_prop[] = L"wwm.recovery.token";
 static BOOL records_dirty, daemon_started;
 
 static void set_hidden(Record *r, unsigned method) {
   if (r->hidden != method) {
+    if (!method && r->token) {
+      if (GetPropW(r->h, recovery_token_prop) == (HANDLE)(uintptr_t)r->token)
+        RemovePropW(r->h, recovery_token_prop);
+      r->token = 0;
+    }
     r->hidden = method;
     records_dirty = TRUE;
   }
@@ -378,11 +386,41 @@ static BOOL recovery_path(wchar_t *path) {
   return !wcscat_s(path, PATH_CAP, L"\\recovery.state");
 }
 
-static BOOL save_records(const wchar_t *path) {
-  Record *r = records;
+typedef struct {
+  Record *items;
+  size_t count, capacity;
+} RecoveryList;
+
+static RecoveryList pending_recovery;
+
+static BOOL append_record(RecoveryList *list, const Record *r) {
+  if (list->count == list->capacity) {
+    if (list->capacity > SIZE_MAX / sizeof(Record) / 2)
+      return FALSE;
+    size_t cap = list->capacity ? list->capacity * 2 : 16;
+    Record *items = realloc(list->items, cap * sizeof *items);
+    if (!items)
+      return FALSE;
+    list->items = items;
+    list->capacity = cap;
+  }
+  list->items[list->count++] = *r;
+  return TRUE;
+}
+
+static BOOL write_record(FILE *file, const Record *r) {
+  return fprintf(file, "%llu %lu %u %ld %ld %ld %ld %d %lu %lu %llu\n",
+                 (unsigned long long)(uintptr_t)r->h, r->pid, r->hidden,
+                 r->saved.left, r->saved.top, r->saved.right, r->saved.bottom,
+                 !!r->decorated, r->original_color, r->original_corner,
+                 (unsigned long long)r->token) > 0;
+}
+
+static BOOL save_records(const wchar_t *path, DWORD owner, const Record *r,
+                         const RecoveryList *unresolved) {
   while (r && !r->hidden)
     r = r->next;
-  if (!r)
+  if (!r && !unresolved->count)
     return DeleteFileW(path) || GetLastError() == ERROR_FILE_NOT_FOUND;
 
   wchar_t tmp[PATH_CAP];
@@ -391,30 +429,30 @@ static BOOL save_records(const wchar_t *path) {
   FILE *file;
   if (_wfopen_s(&file, tmp, L"wb"))
     return FALSE;
-  BOOL ok =
-      fprintf(file, "wwm-recovery-v1\nowner %lu\n", GetCurrentProcessId()) > 0;
-  for (; ok && r; r = r->next) {
-    if (!r->hidden)
-      continue;
-    ok = fprintf(file, "%llu %lu %u %ld %ld %ld %ld %d %lu %lu\n",
-                 (unsigned long long)(uintptr_t)r->h, r->pid, r->hidden,
-                 r->saved.left, r->saved.top, r->saved.right, r->saved.bottom,
-                 !!r->decorated, r->original_color, r->original_corner) > 0;
-  }
+  BOOL ok = fprintf(file, "wwm-recovery-v2\nowner %lu\n", owner) > 0;
+  for (; ok && r; r = r->next)
+    if (r->hidden)
+      ok = write_record(file, r);
+  for (size_t i = 0; ok && i < unresolved->count; ++i)
+    ok = write_record(file, &unresolved->items[i]);
+  ok = ok && !fflush(file) && !_commit(_fileno(file));
   if (fclose(file) || !ok ||
-      !MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING)) {
+      !MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
     DeleteFileW(tmp);
     return FALSE;
   }
   return TRUE;
 }
 
-static void flush_records(void) {
+static BOOL flush_records(const wchar_t *target) {
   if (!records_dirty)
-    return;
+    return TRUE;
   wchar_t path[PATH_CAP];
-  if (recovery_path(path) && save_records(path))
-    records_dirty = FALSE;
+  if ((!target && !recovery_path(path)) ||
+      !save_records(target ? target : path, GetCurrentProcessId(), records, &pending_recovery))
+    return FALSE;
+  records_dirty = FALSE;
+  return TRUE;
 }
 
 static const wchar_t property[] = L"wwm.placement.owner";
@@ -578,8 +616,8 @@ int wwm_win32_recovery_should_restore(unsigned method, unsigned is_window,
                                       unsigned live_pid, unsigned entry_pid,
                                       unsigned is_visible, int cur_left,
                                       int cur_top, unsigned on_monitor,
-                                      unsigned cloaked) {
-  if (!is_window || !live_pid || live_pid != entry_pid)
+                                      unsigned cloaked, unsigned token_matches) {
+  if (!token_matches || !is_window || !live_pid || live_pid != entry_pid)
     return 0;
   switch (method) {
   case 1:
@@ -593,37 +631,37 @@ int wwm_win32_recovery_should_restore(unsigned method, unsigned is_window,
   }
 }
 
-static void reveal(const Record *r) {
+static BOOL reveal(const Record *r) {
   HWND h = r->h;
-  if (r->hidden == 1 &&
-      !SetWindowPos(h, NULL, 0, 0, 0, 0,
-                    SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER |
-                        SWP_NOMOVE | SWP_NOSIZE))
-    ShowWindow(h, SW_SHOWNOACTIVATE);
+  if (r->hidden == 1) {
+    if (!SetWindowPos(h, NULL, 0, 0, 0, 0,
+                      SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER |
+                          SWP_NOMOVE | SWP_NOSIZE))
+      ShowWindow(h, SW_SHOWNOACTIVATE);
+    return IsWindowVisible(h);
+  }
   if (r->hidden == 2) {
     RECT saved = r->saved;
-    if (!MonitorFromRect(&saved, MONITOR_DEFAULTTONULL)) {
-      MONITORINFO m = {.cbSize = sizeof m};
-      if (GetMonitorInfoW(MonitorFromRect(&saved, MONITOR_DEFAULTTONEAREST),
-                          &m)) {
-        saved.left = m.rcWork.left;
-        saved.top = m.rcWork.top;
-      }
-    }
-    SetWindowPos(h, NULL, saved.left, saved.top, 0, 0,
-                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    MONITORINFO m = {.cbSize = sizeof m};
+    if (!GetMonitorInfoW(MonitorFromRect(&saved, MONITOR_DEFAULTTONEAREST), &m))
+      return FALSE;
+    saved.left = max(m.rcWork.left, min(saved.left, m.rcWork.right - 1));
+    saved.top = max(m.rcWork.top, min(saved.top, m.rcWork.bottom - 1));
+    return SetWindowPos(h, NULL, saved.left, saved.top, 0, 0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
   }
   if (r->hidden == 3) {
     BOOL off = FALSE;
-    DwmSetWindowAttribute(h, DWMWA_CLOAK, &off, sizeof off);
+    return SUCCEEDED(DwmSetWindowAttribute(h, DWMWA_CLOAK, &off, sizeof off));
   }
+  return FALSE;
 }
 
 static void restore(Record *r) {
   if (!r->hidden || GetPropW(r->h, property) != (HANDLE)r)
     return;
-  reveal(r);
-  set_hidden(r, 0);
+  if (reveal(r))
+    set_hidden(r, 0);
 }
 
 // Reject overflow before narrowing an ID or PID to a Windows handle or DWORD.
@@ -664,14 +702,16 @@ static BOOL parse_record(const char *s, Record *r) {
     return FALSE;
   r->decorated = *s++ == '1';
   if (*s++ != ' ' || !decimal(&s, UINT32_MAX, &color) || *s++ != ' ' ||
-      !decimal(&s, UINT32_MAX, &corner) || *s)
+      !decimal(&s, UINT32_MAX, &corner) || *s++ != ' ' ||
+      !decimal(&s, UINT64_MAX, &r->token) || !r->token || *s)
     return FALSE;
   r->original_color = (DWORD)color;
   r->original_corner = (DWORD)corner;
   return TRUE;
 }
 
-static int recover_record(const Record *r) {
+static int recover_record(const Record *r, BOOL *failed) {
+  *failed = FALSE;
   HWND h = r->h;
   DWORD pid = 0, cloak = 0;
   RECT cur;
@@ -682,60 +722,168 @@ static int recover_record(const Record *r) {
   DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloak, sizeof cloak);
   if (!wwm_win32_recovery_should_restore(r->hidden, TRUE, pid, r->pid,
                                          IsWindowVisible(h), cur.left, cur.top,
-                                         monitor, cloak))
+                                         monitor, cloak, r->token &&
+                                         GetPropW(h, recovery_token_prop) ==
+                                             (HANDLE)(uintptr_t)r->token))
     return 0;
-  reveal(r);
+  if (!reveal(r)) {
+    *failed = TRUE;
+    return 0;
+  }
   if (r->decorated)
     decorate(h, TRUE, r->original_color, r->original_corner);
   RemovePropW(h, property);
+  RemovePropW(h, recovery_token_prop);
   return 1;
 }
 
-static int recover_file(const wchar_t *path) {
-  FILE *file;
-  if (_wfopen_s(&file, path, L"rb"))
-    return 0;
+// Validate the complete ledger before changing any windows.
+static BOOL read_records(FILE *file, DWORD *owner, RecoveryList *list) {
   char line[256];
-  BOOL header = FALSE, first = TRUE;
-  int restored = 0;
-  while (fgets(line, sizeof line, file)) {
-    size_t n = strlen(line);
-    if ((!n || line[n - 1] != '\n') && !feof(file))
-      break;
-    while (n && strchr(" \t\r\n", line[n - 1]))
-      line[--n] = 0;
+  unsigned stage = 0;
+  while (!feof(file)) {
+    size_t n = 0;
+    int ch;
+    while ((ch = fgetc(file)) != EOF && ch != '\n') {
+      if (!ch || n == sizeof line - 1)
+        return FALSE;
+      line[n++] = (char)ch;
+    }
+    if (ferror(file))
+      return FALSE;
+    while (n && strchr(" \t\r", line[n - 1]))
+      --n;
+    line[n] = 0;
     const char *s = line + strspn(line, " \t");
     if (!*s)
       continue;
-    if (!header) {
-      if (strcmp(s, "wwm-recovery-v1"))
-        break;
-      header = TRUE;
-      continue;
-    }
-    if (first && !strncmp(s, "owner ", 6)) {
-      uint64_t owner;
+    if (stage == 0) {
+      if (strcmp(s, "wwm-recovery-v2"))
+        return FALSE;
+      stage++;
+    } else if (stage == 1) {
+      uint64_t pid;
+      if (strncmp(s, "owner ", 6))
+        return FALSE;
       s += 6;
-      if (!decimal(&s, UINT32_MAX, &owner) || *s)
-        break;
-      first = FALSE;
-      continue;
+      if (!decimal(&s, UINT32_MAX, &pid) || *s)
+        return FALSE;
+      *owner = (DWORD)pid;
+      stage++;
+    } else {
+      Record entry = {0};
+      if (!parse_record(s, &entry) || !append_record(list, &entry))
+        return FALSE;
     }
-    first = FALSE;
-    Record entry = {0};
-    if (parse_record(s, &entry))
-      restored += recover_record(&entry);
   }
-  BOOL consumed = header && feof(file) && !ferror(file);
+  return stage == 2;
+}
+
+static int recover_file(const wchar_t *path, RecoveryList *pending) {
+  FILE *file;
+  if (_wfopen_s(&file, path, L"rb"))
+    return 0;
+  RecoveryList unresolved = {0};
+  DWORD owner;
+  BOOL valid = read_records(file, &owner, &unresolved);
   fclose(file);
-  if (consumed)
-    DeleteFileW(path);
+  int restored = 0;
+  if (valid) {
+    size_t count = unresolved.count;
+    unresolved.count = 0;
+    for (size_t i = 0; i < count; ++i) {
+      BOOL failed;
+      Record *r = &unresolved.items[i];
+      restored += recover_record(r, &failed);
+      if (failed)
+        unresolved.items[unresolved.count++] = *r;
+    }
+    save_records(path, owner, NULL, &unresolved);
+    if (pending && unresolved.count) {
+      free(pending->items);
+      *pending = unresolved;
+      return restored;
+    }
+  }
+  free(unresolved.items);
   return restored;
 }
 
 int wwm_win32_recover_path(const char *path, size_t len) {
   wchar_t name[PATH_CAP];
-  return wide(path, len, name, PATH_CAP) ? recover_file(name) : 0;
+  return wide(path, len, name, PATH_CAP) ? recover_file(name, NULL) : 0;
+}
+
+static HWND recovery_test_window(void) {
+  return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"",
+                         WS_POPUP, -32000, -32000, 1, 1, NULL, NULL, NULL, NULL);
+}
+
+int wwm_win32_recovery_test_roundtrip(const char *path, size_t len) {
+  wchar_t name[PATH_CAP];
+  if (!wide(path, len, name, PATH_CAP))
+    return 0;
+  HWND a = recovery_test_window(), b = recovery_test_window();
+  BOOL ok = FALSE;
+  FILE *file;
+  if (a && b && SetPropW(a, recovery_token_prop, (HANDLE)101) &&
+      SetPropW(b, recovery_token_prop, (HANDLE)202) &&
+      !_wfopen_s(&file, name, L"wbx")) {
+    DWORD pid = GetCurrentProcessId();
+    int n = fprintf(file, "wwm-recovery-v2\nowner %lu\n"
+                          "%llu %lu 1 0 0 1 1 0 0 0 101\n"
+                          "%llu %lu 1 0 0 1 1 0 0 0 999\n",
+                    pid, (Id)a, pid, (Id)b, pid);
+    ok = !fclose(file) && n > 0 && wwm_win32_recover_path(path, len) == 1 &&
+         IsWindowVisible(a) && !GetPropW(a, recovery_token_prop) &&
+         !IsWindowVisible(b) && GetPropW(b, recovery_token_prop) == (HANDLE)202 &&
+         GetFileAttributesW(name) == INVALID_FILE_ATTRIBUTES &&
+         GetLastError() == ERROR_FILE_NOT_FOUND;
+    if (!ok)
+      DeleteFileW(name);
+  }
+  if (a)
+    DestroyWindow(a);
+  if (b)
+    DestroyWindow(b);
+  return ok;
+}
+
+// A child cannot become visible while its parent is hidden.
+int wwm_win32_recovery_test_retry(const char *path, size_t len) {
+  wchar_t name[PATH_CAP];
+  if (!wide(path, len, name, PATH_CAP))
+    return 0;
+  HWND parent = recovery_test_window();
+  if (!parent)
+    return 0;
+  HWND child = CreateWindowW(L"STATIC", L"", WS_CHILD, 0, 0, 1, 1, parent,
+                             NULL, NULL, NULL);
+  BOOL ok = FALSE;
+  FILE *file;
+  if (child && SetPropW(child, recovery_token_prop, (HANDLE)101) &&
+      !_wfopen_s(&file, name, L"wbx")) {
+    DWORD pid = GetCurrentProcessId();
+    char expected[256], actual[256];
+    int n = snprintf(expected, sizeof expected,
+                     "wwm-recovery-v2\nowner %lu\n%llu %lu 1 0 0 1 1 0 0 0 101\n",
+                     pid, (Id)child, pid);
+    fprintf(file, "%s0 0 1 0 0 1 1 0 0 0 999\n", expected);
+    if (!fclose(file) && !wwm_win32_recover_path(path, len) &&
+        GetPropW(child, recovery_token_prop) == (HANDLE)101 &&
+        !_wfopen_s(&file, name, L"rb")) {
+      ok = fread(actual, 1, sizeof actual, file) == (size_t)n &&
+           !memcmp(expected, actual, n);
+      fclose(file);
+      ShowWindow(child, SW_HIDE);
+      ShowWindow(parent, SW_SHOWNOACTIVATE);
+      ok = ok && wwm_win32_recover_path(path, len) == 1 &&
+           IsWindowVisible(child) && !GetPropW(child, recovery_token_prop);
+    }
+    DeleteFileW(name);
+  }
+  DestroyWindow(parent);
+  return ok;
 }
 
 int wwm_win32_recover_default(void) {
@@ -751,36 +899,85 @@ int wwm_win32_recover_default(void) {
     }
   }
   wchar_t path[PATH_CAP];
-  int restored = recovery_path(path) ? recover_file(path) : 0;
+  int restored = recovery_path(path) ? recover_file(path, daemon_started ? &pending_recovery : NULL) : 0;
   if (guard)
     CloseHandle(guard);
   return restored;
 }
 
-static void conceal(Record *r, unsigned method) {
+static uint64_t next_recovery_token;
+
+static void conceal(Record *r, unsigned method, const wchar_t *path) {
   if (r->hidden == method)
     return;
   restore(r);
   HWND h = r->h;
-  if (!GetWindowRect(h, &r->saved))
+  if (r->hidden || !GetWindowRect(h, &r->saved))
     return;
+  if (!next_recovery_token)
+    next_recovery_token = GetTickCount64() ^ ((uint64_t)GetCurrentProcessId() << 32);
+  if (!++next_recovery_token)
+    ++next_recovery_token;
+  if (!SetPropW(h, recovery_token_prop, (HANDLE)(uintptr_t)next_recovery_token))
+    return;
+  r->token = next_recovery_token;
+  BOOL dirty = records_dirty;
+  set_hidden(r, method);
+  if (!flush_records(path)) {
+    set_hidden(r, 0);
+    records_dirty = dirty;
+    return;
+  }
   if (method == 3) {
     BOOL on = TRUE;
-    if (SUCCEEDED(DwmSetWindowAttribute(h, DWMWA_CLOAK, &on, sizeof on))) {
-      set_hidden(r, 3);
+    if (SUCCEEDED(DwmSetWindowAttribute(h, DWMWA_CLOAK, &on, sizeof on)))
       return;
-    }
   }
   if (method == 2 && SetWindowPos(h, NULL, -32000, -32000, 0, 0,
-                                  SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)) {
-    set_hidden(r, 2);
+                                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
     return;
-  }
-  if (SetWindowPos(h, NULL, 0, 0, 0, 0,
+  // Persist a fallback before hiding too, even if the previous write succeeded.
+  if (method != 1)
+    set_hidden(r, 1);
+  if (flush_records(path) &&
+      SetWindowPos(h, NULL, 0, 0, 0, 0,
                    SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE |
                        SWP_NOSIZE))
-    set_hidden(r, 1);
+    return;
+  set_hidden(r, 0);
+  flush_records(path);
 }
+
+int wwm_win32_recovery_test_conceal(const char *path, size_t len) {
+  wchar_t name[PATH_CAP], blocked[PATH_CAP];
+  if (records || !wide(path, len, name, PATH_CAP) ||
+      swprintf(blocked, PATH_CAP, L"%ls.tmp", name) < 0 ||
+      !CreateDirectoryW(blocked, NULL))
+    return 0;
+  HWND h = recovery_test_window();
+  Record *r = h ? track(h) : NULL;
+  BOOL ok = FALSE;
+  if (r) {
+    ShowWindow(h, SW_SHOWNOACTIVATE);
+    conceal(r, 1, name);
+    ok = IsWindowVisible(h) && !GetPropW(h, recovery_token_prop);
+  }
+  RemoveDirectoryW(blocked);
+  if (ok) {
+    conceal(r, 1, name);
+    ok = !IsWindowVisible(h) && GetPropW(h, recovery_token_prop) &&
+         wwm_win32_recover_path(path, len) == 1 && IsWindowVisible(h) &&
+         !GetPropW(h, recovery_token_prop);
+    DeleteFileW(name);
+  }
+  if (h)
+    DestroyWindow(h);
+  free(r);
+  records = NULL;
+  records_dirty = FALSE;
+  return ok;
+}
+
 static HWND overlay, message_window;
 static HWND dragging;
 static HWND drag_preview;
@@ -1017,7 +1214,7 @@ static BOOL place(const Placement *p, HDWP *batch, unsigned method, BOOL dwm) {
   if (!r)
     return TRUE;
   if (!p->visible) {
-    conceal(r, method);
+    conceal(r, method, NULL);
     return TRUE;
   }
   if (IsZoomed(h))
@@ -1049,7 +1246,7 @@ static BOOL place(const Placement *p, HDWP *batch, unsigned method, BOOL dwm) {
   }
   return SetWindowPos(h, HWND_TOP, x, y, w, ht, flags);
 }
-static void release_record(Record *r);
+static BOOL release_record(Record *r);
 
 // Plans are complete snapshots. A minimized, ignored or unmanaged HWND must
 // relinquish any hiding and DWM attributes we previously owned.
@@ -1061,8 +1258,11 @@ static void release_missing(const Placement *items, size_t n) {
     while (i < n && hwnd(items[i].id) != r->h)
       ++i;
     if (i == n) {
-      *link = r->next;
-      release_record(r);
+      Record *next = r->next;
+      if (release_record(r))
+        *link = next;
+      else
+        link = &r->next;
     } else
       link = &r->next;
   }
@@ -1071,7 +1271,7 @@ void wwm_win32_apply(const Placement *items, size_t n, unsigned method,
                      unsigned dwm) {
   release_missing(items, n);
   if (!n) {
-    flush_records();
+    flush_records(NULL);
     return;
   }
   HDWP batch = BeginDeferWindowPos((int)n);
@@ -1084,13 +1284,14 @@ void wwm_win32_apply(const Placement *items, size_t n, unsigned method,
       continue;
     Record *r = lookup(hwnd(items[i].id));
     if (r && items[i].visible && r->h != dragging && !IsIconic(r->h)) {
-      if (r->hidden == 3)
+      if (r->hidden == 3 || (r->hidden == 1 && !IsWindowVisible(r->h)))
         restore(r);
-      else
+      else if (r->hidden == 1 || (r->hidden == 2 &&
+               MonitorFromWindow(r->h, MONITOR_DEFAULTTONULL)))
         set_hidden(r, 0);
     }
   }
-  flush_records();
+  flush_records(NULL);
 }
 Id wwm_win32_foreground(void) { return (Id)GetForegroundWindow(); }
 
@@ -2242,15 +2443,18 @@ static BOOL WINAPI control(DWORD event) {
     WaitForSingleObject(stopped, 4000);
   return TRUE;
 }
-static void release_record(Record *r) {
+static BOOL release_record(Record *r) {
   if (GetPropW(r->h, property) == (HANDLE)r) {
     restore(r);
+    if (r->hidden)
+      return FALSE;
     if (r->decorated)
       decorate(r->h, r->border_set, r->original_color, r->original_corner);
     RemovePropW(r->h, property);
   }
   set_hidden(r, 0);
   free(r);
+  return TRUE;
 }
 static void stop_tray(void) {
   if (!tray_ready)
@@ -2287,16 +2491,21 @@ void wwm_win32_shutdown(void) {
       hooks[i] = NULL;
     }
   wwm_win32_bar_stop();
-  while (records) {
-    Record *r = records;
-    records = r->next;
-    release_record(r);
-  }
+  release_missing(NULL, 0);
   // Startup failures also unwind here, before recovery has run.
   if (daemon_started) {
     records_dirty = TRUE;
-    flush_records();
+    flush_records(NULL);
+    free(pending_recovery.items);
+    pending_recovery = (RecoveryList){0};
     daemon_started = FALSE;
+  }
+  // Failed reveals remain in the ledger with their recovery tokens.
+  while (records) {
+    Record *r = records;
+    records = r->next;
+    RemovePropW(r->h, property);
+    free(r);
   }
   if (drag_preview) {
     DestroyWindow(drag_preview);
