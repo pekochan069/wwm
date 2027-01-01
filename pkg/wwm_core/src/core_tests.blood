@@ -2616,3 +2616,79 @@ test "scratchpad focus follows its monitor without switching back to the origina
     assert hidden.focus_window == .Some(4)
     assert !hidden.placements[1].visible
 }
+
+test "released scratchpad obeys new ignore rule" {
+    let s = scratchpad_state()
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "term", "term.exe", 1))
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let c = WmConfig.default_config()
+    let rule = WindowRule.empty("ignore")
+    rule.exe = .Some("term.exe")
+    rule.ignore = true
+    c.rules.push(rule)
+    let p = s.reload(move c)
+    assert s.windows.is_empty()
+    assert p.placements.is_empty()
+    for ws in s.workspaces {
+        assert ws.tree.nodes.is_empty() && ws.history.is_empty() && ws.floating.is_empty()
+    }
+}
+
+priv fn pending_notes() -> WmState {
+    let s = scratchpad_state()
+    let c = s.config.clone()
+    c.scratchpads[0].name = "notes"
+    c.scratchpads[0].title = .Some("*Notes*")
+    let _ = s.reload(move c)
+    let _ = s.dispatch_action(.ToggleScratchpad("notes"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "Loading", "app.exe", 1))
+    assert s.scratchpads[0].phase == .Launching
+    s
+}
+
+test "late title lets a repeated toggle adopt the pending window" {
+    let s = pending_notes()
+    s.on_window_title_changed(3, "My Notes")
+    let p = s.dispatch_action(.ToggleScratchpad("notes"))
+    assert p.focus_window == .Some(3) && p.launch.is_none()
+    assert s.active_scratchpad == .Some("notes")
+    assert s.workspaces[0].tree.nodes.is_empty() && s.workspaces[0].history.is_empty()
+}
+
+test "reconcile claims a launching scratchpad after a late title match" {
+    let s = pending_notes()
+    let p = s.reconcile([WindowInfo.default_normal(3, "My Notes", "app.exe", 1)])
+    assert s.active_scratchpad == .Some("notes")
+    assert p.focus_window == .Some(3) && p.launch.is_none()
+    assert s.workspaces[0].history.is_empty()
+}
+
+test "hidden scratchpad releases transient workspace home" {
+    let s = scratchpad_state()
+    let _ = s.dispatch_action(.FocusWorkspace("5"))
+    assert !s.workspaces[4].home.is_empty()
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "term", "term.exe", 1))
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let _ = s.dispatch_action(.FocusWorkspace("1"))
+    assert s.workspaces[4].home.is_empty()
+}
+
+test "focused scratchpad shields background tiles from window actions" {
+    let s = scratchpad_state()
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "app", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(2, "B", "app", 1))
+    let _ = s.dispatch_action(.ToggleScratchpad("term"))
+    let before = s.on_window_shown(WindowInfo.default_normal(3, "term", "term.exe", 1))
+    let actions: Vec<Action> = [
+        .ToggleFloating, .ToggleFullscreen, .MoveToWorkspace("2"), .MoveDir(.Right),
+        .SwapDir(.Left), .Flip(.Root), .Resize { dir: .Left, delta_px: 40 },
+        .MoveAndFollowWorkspace("2"), .MoveWindowToMonitor(.Right)
+    ]
+    for action in actions {
+        let p = s.dispatch_action(action)
+        assert !s.windows[1].floating && s.windows[1].ws == 0 && s.workspaces[0].fullscreen == 0
+        assert s.active_scratchpad == .Some("term") && p.placements == before.placements
+    }
+}

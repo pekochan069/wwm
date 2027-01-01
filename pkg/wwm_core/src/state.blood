@@ -284,7 +284,9 @@ priv fn WmState.activate(mut s: WmState, j: u64) {
 }
 
 priv fn WmState.occupied(s: WmState, i: u64) -> bool {
-    for w in s.windows { if w.ws == i { return true } }
+    for w in s.windows {
+        if w.ws == i && s.scratchpad_owner(w.info.id).is_none() { return true }
+    }
     false
 }
 
@@ -479,6 +481,23 @@ pub fn WmState.on_window_title_changed(mut s: WmState, id: u64, title: str) {
     s.revision += 1
 }
 
+pub fn WmState.claim_launching_scratchpad(mut s: WmState, id: u64) -> Option<ApplyPlan> {
+    let i = s.index(id)
+    if i == s.windows.len() || s.scratchpad_owner(id).is_some() { return .None }
+    for k in 0..s.scratchpads.len() {
+        if s.scratchpads[k].phase == .Launching && scratchpad_matches(s.config.scratchpads[k], s.windows[i].info) {
+            return .Some(s.adopt_scratchpad(k, i))
+        }
+    }
+    .None
+}
+
+priv fn WmState.adopt_scratchpad(mut s: WmState, k: u64, i: u64) -> ApplyPlan {
+    let ws = s.windows[i].ws
+    s.workspaces[ws].detach(s.windows[i].info.id)
+    s.show_scratchpad(k, i)
+}
+
 pub fn WmState.on_window_focused(mut s: WmState, id: u64) -> ApplyPlan {
     let i = s.index(id)
     if i < s.windows.len() && !s.windows[i].info.is_minimized {
@@ -642,6 +661,7 @@ pub fn WmState.reconcile(mut s: WmState, snapshot: Vec<WindowInfo>) -> ApplyPlan
         if !found { gone.push(w.info.id) }
     }
     for id in gone { let _ = s.on_window_destroyed(id) }
+    let focus: Option<u64> = .None
     for info in snapshot {
         let i = s.index(info.id)
         if i == s.windows.len() { let _ = s.on_window_shown(info) }
@@ -653,9 +673,12 @@ pub fn WmState.reconcile(mut s: WmState, snapshot: Vec<WindowInfo>) -> ApplyPlan
                 else { s.revision += 1 }
                 s.windows[i].info = info.clone()
             }
+            if s.claim_launching_scratchpad(info.id) is .Some(claim) { focus = claim.focus_window }
         }
     }
-    s.plan()
+    let p = s.plan()
+    p.focus_window = focus
+    p
 }
 
 pub fn WmState.set_bar_active(mut s: WmState, active: bool) -> ApplyPlan {
@@ -858,6 +881,14 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
             .ToggleSmartGaps | .SetSmartGaps(_) |
             .ToggleCorner | .SetCorner(_) | .ToggleCursorFollowsFocus | .SetCursorFollowsFocus(_) => ()
             _ => return p
+        }
+    }
+    if s.active_scratchpad.is_some() {
+        match action {
+            .ToggleFloating | .ToggleFullscreen | .MoveDir(_) | .SwapDir(_) | .Flip(_) |
+            .Resize { .. } | .MoveToWorkspace(_) | .MoveAndFollowWorkspace(_) |
+            .MoveWindowToMonitor(_) => return s.plan()
+            _ => ()
         }
     }
     let j = s.current
@@ -1092,15 +1123,12 @@ priv fn WmState.toggle_scratchpad(mut s: WmState, name: str) -> ApplyPlan {
             s.scratchpads[k].phase = .Absent
         }
         let cfg = s.config.scratchpads[k]
-        if s.scratchpads[k].phase == .Launching { return s.plan() }
         for i in 0..s.windows.len() {
             let id = s.windows[i].info.id
             if s.scratchpad_owner(id).is_some() || !scratchpad_matches(cfg, s.windows[i].info) { continue }
-            let ws = s.windows[i].ws
-            s.workspaces[ws].detach(id)
-            return s.show_scratchpad(k, i)
+            return s.adopt_scratchpad(k, i)
         }
-        if cfg.command.is_empty() { return s.plan() }
+        if s.scratchpads[k].phase == .Launching || cfg.command.is_empty() { return s.plan() }
         s.scratchpads[k].phase = .Launching
         s.revision += 1
         let p = s.plan()
@@ -1254,9 +1282,14 @@ priv fn WmState.sync_scratchpads(mut s: WmState) {
         if s.active_scratchpad == .Some(slot.name.clone()) { s.active_scratchpad = .None }
         let i = s.index(id)
         if i == s.windows.len() { continue }
+        let decision = classify_window(s.windows[i].info, s.config.rules)
+        if !decision.manage {
+            let _ = s.unmanage_window(id)
+            continue
+        }
         let j = s.windows[i].ws
         s.windows[i].saved = slot.saved_rect ?? s.windows[i].info.rect
-        s.windows[i].decision = classify_window(s.windows[i].info, s.config.rules)
+        s.windows[i].decision = decision
         if s.windows[i].info.is_minimized { s.remember_minimized(id) }
         s.attach(i, j)
     }
