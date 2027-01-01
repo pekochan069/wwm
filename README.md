@@ -41,6 +41,7 @@ Quit from the tray, press Alt+Shift+E or use `wwmctl dispatch quit`. Normal shut
 | Keys | Action |
 | --- | --- |
 | Alt + H/J/K/L or arrows | Focus left/down/up/right |
+| Ctrl + `` ` `` | Cycle through non-minimized windows of the same app on this workspace |
 | Alt + Shift + H/J/K/L | Move the focused window by swapping tiles within the workspace or crossing to the adjacent monitor at an edge |
 | Alt + Shift + Arrows | Move the active workspace to the adjacent monitor |
 | Alt + Shift + M | Move the active workspace to the next monitor |
@@ -60,6 +61,8 @@ Quit from the tray, press Alt+Shift+E or use `wwmctl dispatch quit`. Normal shut
 | Alt + Shift + Q | Close focused window |
 | Alt + Shift + / | Toggle shortcut help overlay |
 | Alt + Shift + R | Reload configuration |
+
+If Ctrl + `` ` `` conflicts with an application shortcut, change `key = "ctrl+grave"` or remove the `cycle-app` block in your config. Defining any `[[keybind]]` replaces the built-in list, so start with `wwm.example.toml` to keep the other shortcuts. Use `cycle-app prev` to cycle backward.
 
 Gaps and padding use 96-DPI logical pixels. The parser supports the tables and one-line scalar assignments in the example file. Each explicitly defined array of tables replaces its built-in list. Invalid edits leave the previous configuration active. Restart for port changes.
 

@@ -57,6 +57,7 @@ pub fn parse_key(s: str) -> Option<wwm_core.KeyStroke> {
                 "pageup" => 33
                 "pagedown" => 34
                 "/" | "slash" | "?" => 0xBF
+                "grave" | "`" | "backtick" => 0xC0
                 "f1" => 112
                 "f2" => 113
                 "f3" => 114
@@ -90,6 +91,7 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
     if args.len() == 1 {
         return match text {
             "flip" => .Some(.Flip(.Parent))
+            "cycle-app" => .Some(.CycleApp { forward: true })
             "cycle-layout" => .Some(.CycleLayout)
             "toggle-split" => .Some(.ToggleSplitAxis)
             "toggle-floating" => .Some(.ToggleFloating)
@@ -114,6 +116,11 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
     let rest = text[args[0].len()..text.len()].trim()
     if rest.is_empty() { return .None }
     match args[0] {
+        "cycle-app" => return match rest {
+            "next" => .Some(.CycleApp { forward: true })
+            "prev" => .Some(.CycleApp { forward: false })
+            _ => .None
+        }
         "corner" => {
             if rest == "toggle" { return .Some(.ToggleCorner) }
             let .Some(c) = wwm_core.CornerPreference.parse(rest) else { return .None }

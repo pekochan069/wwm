@@ -279,6 +279,7 @@ priv fn default_keybinds() -> Vec<KeybindConfig> {
     binds.push(kb("default", MOD_ALT, 0x28, .FocusDir(.Down)))
     binds.push(kb("default", MOD_ALT, 0x26, .FocusDir(.Up)))
     binds.push(kb("default", MOD_ALT, 0x27, .FocusDir(.Right)))
+    binds.push(kb("default", MOD_CTRL, 0xC0, .CycleApp { forward: true }))
 
     // Move directions: Alt + Shift + H/J/K/L
     binds.push(kb("default", MOD_ALT | MOD_SHIFT, 0x48, .MoveDir(.Left)))

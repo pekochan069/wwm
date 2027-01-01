@@ -659,6 +659,27 @@ priv fn WmState.adjacent_workspace(s: WmState, d: Direction) -> Option<u64> {
     if other < s.workspaces.len() { .Some(other) } else { .None }
 }
 
+priv fn WmState.app_focus_target(s: WmState, j: u64, id: u64, forward: bool) -> Option<u64> {
+    if id == 0 { return .None }
+    let i = s.index(id)
+    if i == s.windows.len() || s.windows[i].info.exe_name.is_empty() { return .None }
+
+    // Focus changes reorder workspace history, so cycle in managed window order.
+    let candidates: Vec<u64> = []
+    let position: Option<u64> = .None
+    for w in s.windows {
+        if w.ws != j || w.info.is_minimized { continue }
+        if !std.text.eq_ignore_ascii_case(w.info.exe_name, s.windows[i].info.exe_name) { continue }
+        if w.info.id == id { position = .Some(candidates.len()) }
+        candidates.push(w.info.id)
+    }
+    let .Some(pos) = position else { return .None }
+    let n = candidates.len()
+    if n <= 1 { return .None }
+    let target = if forward { (pos + 1) % n } else { (pos + n - 1) % n }
+    .Some(candidates[target])
+}
+
 priv fn WmState.focus_target(mut s: WmState, j: u64, id: u64, d: Direction) -> Option<u64> {
     let tiles = s.tiles(j)
     if s.workspaces[j].layout == .Monocle && tiles.len() > 1 {
@@ -795,6 +816,9 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
             if s.adjacent_workspace(d) is .Some(dest) { s.transfer(id, dest) }
         }
         .MoveWorkspaceToMonitor(target) => s.move_workspace_to_monitor(target)
+        .CycleApp { forward } => {
+            if s.app_focus_target(j, id, forward) is .Some(target) { let _ = s.on_window_focused(target) }
+        }
         .FocusDir(d) => {
             if s.focus_target(j, id, d) is .Some(target) { let _ = s.on_window_focused(target) }
             else if s.adjacent_workspace(d) is .Some(dest) { s.select(dest) }

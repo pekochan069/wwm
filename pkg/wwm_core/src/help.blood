@@ -36,6 +36,7 @@ priv fn vk_name(vk: u32) -> str {
         33 => "PageUp"
         34 => "PageDown"
         0xBF => "/"
+        0xC0 => "`"
         112 => "F1"
         113 => "F2"
         114 => "F3"
@@ -94,6 +95,7 @@ priv fn flip_target_label(t: FlipTarget) -> str {
 
 pub fn Action.describe(a: Action) -> str {
     match a {
+        .CycleApp { forward } => if forward { "Cycle same-app window" } else { "Cycle same-app window (prev)" }
         .FocusDir(d) => "Focus ${d.name()}"
         .MoveDir(d) => "Move window ${d.name()}"
         .SwapDir(d) => "Swap tile ${d.name()}"
@@ -160,6 +162,7 @@ priv fn range_description(kind: u32, start: u32, end: u32) -> str {
 
 priv fn default_section_index(action: Action) -> u64 {
     match action {
+        .CycleApp { .. } => 0
         .FocusDir(_) | .MoveDir(_) | .SwapDir(_) | .Flip(_) => 0
         .FocusWorkspace(_) | .MoveToWorkspace(_) | .MoveAndFollowWorkspace(_) => 1
         .FocusMonitor(_) | .MoveWindowToMonitor(_) | .MoveWorkspaceToMonitor(_) => 2

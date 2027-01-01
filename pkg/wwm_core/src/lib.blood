@@ -368,6 +368,7 @@ pub struct LaunchSpec {
 /// Commands executed by the WM (from hotkeys, IPC, or CLI).
 @derive(Eq, Show)
 pub enum Action {
+    CycleApp { forward: bool }
     FocusDir(Direction)
     MoveDir(Direction)
     SwapDir(Direction)

@@ -1,5 +1,57 @@
 namespace wwm_core
 
+test "cycle-app appears in Focus & Move with the grave shortcut" {
+    let sheet = build_help_sheet(WmConfig.default_config())
+    assert sheet.sections[0].title == "Focus & Move"
+    assert sheet.sections[0].items.contains(HelpItem { key: "Ctrl+`", description: "Cycle same-app window" })
+    let prev = Action.CycleApp { forward: false }
+    assert prev.describe() == "Cycle same-app window (prev)"
+}
+
+test "cycle-app ignores missing focus and unknown executables" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let next = Action.CycleApp { forward: true }
+    assert s.dispatch_action(next).focus_window.is_none()
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A", "", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(2, "B", "", 1))
+    let _ = s.on_window_focused(1)
+    assert s.dispatch_action(next).focus_window.is_none()
+    assert s.workspaces[s.current].focus() == 1
+}
+
+test "cycle-app follows stable workspace order across processes and window closures" {
+    let s = WmState.new(WmConfig.default_config())
+    let _ = s.on_monitors_changed([monitor(1, 0, 96)])
+    let _ = s.on_window_shown(WindowInfo.default_normal(1, "A1", "App.exe", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(4, "B", "other.exe", 1))
+    let _ = s.on_window_shown(WindowInfo.default_normal(5, "Hidden", "App.exe", 1))
+    let _ = s.on_window_minimized(5)
+    let _ = s.on_window_shown(WindowInfo.default_normal(6, "Away", "App.exe", 1))
+    let _ = s.on_window_focused(6)
+    let _ = s.dispatch_action(.MoveToWorkspace("2"))
+    let second = WindowInfo.default_normal(2, "A2", "APP.EXE", 1)
+    second.pid = 2000
+    let _ = s.on_window_shown(second)
+    let _ = s.on_window_shown(WindowInfo.default_normal(3, "A3", "app.exe", 1))
+    let _ = s.on_window_focused(1)
+    let next = Action.CycleApp { forward: true }
+    let forwards: Vec<u64> = [2, 3, 1]
+    for target in forwards {
+        assert s.dispatch_action(next).focus_window == .Some(target)
+    }
+    let backwards: Vec<u64> = [3, 2, 1]
+    for target in backwards {
+        assert s.dispatch_action(.CycleApp { forward: false }).focus_window == .Some(target)
+    }
+    assert s.dispatch_action(next).focus_window == .Some(2)
+    let _ = s.on_window_destroyed(3)
+    assert s.dispatch_action(next).focus_window == .Some(1)
+    let _ = s.on_window_destroyed(2)
+    assert s.dispatch_action(next).focus_window.is_none()
+    assert s.workspaces[s.current].focus() == 1
+}
+
 priv fn monitor(id: u64, x: i32, dpi: u32) -> MonitorInfo {
     let bounds = Rect.new(x, 0, 1600, 900)
     MonitorInfo { id, name: "display$id", bounds, work_area: bounds, dpi, is_primary: x == 0 }

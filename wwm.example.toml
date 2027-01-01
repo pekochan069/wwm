@@ -165,6 +165,10 @@ key = "alt+right"
 action = "focus right"
 
 [[keybind]]
+key = "ctrl+grave"
+action = "cycle-app"
+
+[[keybind]]
 key = "alt+shift+h"
 action = "move left"
 

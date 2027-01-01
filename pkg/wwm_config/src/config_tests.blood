@@ -1,5 +1,30 @@
 namespace wwm_config
 
+test "cycle-app defaults to Ctrl+grave in the starter and example" {
+    let binding = wwm_core.KeybindConfig {
+        mode: "default", stroke: wwm_core.KeyStroke { mods: 2, vk: 0xC0 }, action: .CycleApp { forward: true }
+    }
+    assert wwm_core.WmConfig.default_config().keybinds.contains(binding)
+    assert parse(default_toml())?.keybinds.contains(binding)
+    provide { std.sys.Host } {
+        assert parse(std.sys.Fs.read_text("wwm.example.toml")?)?.keybinds.contains(binding)
+    }
+}
+
+test "cycle-app accepts only next and prev directions" {
+    assert parse_action("cycle-app") == .Some(.CycleApp { forward: true })
+    assert parse_action("cycle-app next") == .Some(.CycleApp { forward: true })
+    assert parse_action("cycle-app prev") == .Some(.CycleApp { forward: false })
+    assert parse_action("cycle-app bad").is_none()
+    assert parse_action("cycle-app next extra").is_none()
+}
+
+test "grave key aliases select OEM 3" {
+    for key in ["ctrl+grave", "ctrl+`", "ctrl+backtick"] {
+        assert parse_key(key) == .Some(wwm_core.KeyStroke { mods: 2, vk: 0xC0 })
+    }
+}
+
 test "cursor follows focus actions require a valid mode" {
     assert parse_action("toggle-cursor-follows-focus") == .Some(.ToggleCursorFollowsFocus)
     assert parse_action("cursor-follows-focus on") == .Some(.SetCursorFollowsFocus(true))
