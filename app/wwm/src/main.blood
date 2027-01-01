@@ -350,10 +350,15 @@ priv fn Desktop.inspect_json(d: Desktop, target: wwm_ipc.InspectTarget) -> str n
             return wwm_core.inspections_json(items)
         }
     }
-    if wwm_win32.Win32.window(id) is .Some(info) {
-        return wwm_core.inspect_window(info, d.state.config.rules).json()
+    if id == 0 { return "{\"error\":\"window not found\"}" }
+    inspect_result(d.state, id, wwm_win32.Win32.window(id))
+}
+
+priv fn inspect_result(state: wwm_core.WmState, id: u64, live: Option<wwm_core.WindowInfo>) -> str {
+    if live is .Some(info) {
+        return wwm_core.inspect_window(info, state.config.rules).json()
     }
-    wwm_ipc.inspect_managed(d.state, target)
+    wwm_ipc.inspect_managed(state, .Window(id))
 }
 
 priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } fails { std.sys.IoError } {
@@ -570,4 +575,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Stdio,
     run(std.os.args()) catch {
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("wwm: file, console or IPC error, check config path and port"); 1 }
     }
+}
+
+test "missing foreground never inspects the workspace focus" {
+    let s = wwm_core.WmState.new(wwm_core.WmConfig.default_config())
+    let bounds = wwm_core.Rect.new(0, 0, 1920, 1080)
+    let _ = s.on_monitors_changed([wwm_core.MonitorInfo {
+        id: 1, name: "display", device_id: "", bounds, work_area: bounds, dpi: 96, is_primary: true
+    }])
+    let _ = s.on_window_shown(wwm_core.WindowInfo.default_normal(42, "editor", "app.exe", 1))
+    assert s.workspaces[s.current].focus() == 42
+    assert inspect_result(s, 999, .None) == "{\"error\":\"window not found\"}"
+    assert inspect_result(s, 0, .None) == "{\"error\":\"window not found\"}"
+    assert inspect_result(s, 42, .None).contains("\"id\":42")
 }
