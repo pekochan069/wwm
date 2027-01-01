@@ -104,6 +104,9 @@ priv struct RawHelpHeader {
 priv extern service Win32Ffi {
     fn recover_default() -> i32 = "wwm_win32_recover_default"
     fn recovery_test_conceal(path: [u8]) -> i32 = "wwm_win32_recovery_test_conceal"
+    fn recovery_test_veto(path: [u8]) -> i32 = "wwm_win32_recovery_test_veto"
+    fn recovery_test_locked(path: [u8]) -> i32 = "wwm_win32_recovery_test_locked"
+    fn recovery_test_owner(path: [u8]) -> i32 = "wwm_win32_recovery_test_owner"
     fn recovery_test_retry(path: [u8]) -> i32 = "wwm_win32_recovery_test_retry"
     fn recovery_test_roundtrip(path: [u8]) -> i32 = "wwm_win32_recovery_test_roundtrip"
     fn recover_path(path: [u8]) -> i32 = "wwm_win32_recover_path"
