@@ -2157,6 +2157,13 @@ test "recovery ledger rejects malformed lines and overflowing edges" {
     }
 }
 
+test "recovery ledger rejects records beyond the native line buffer" {
+    let row = "1 42 1 0 0 1 1 0 0 0 "
+    for _ in 0..256 { row.push("0") }
+    row.push("101")
+    assert RecoveryLedger.parse("wwm-recovery-v2\nowner 9\n$row").is_none()
+}
+
 priv fn snapshot(id: u64, pid: u32, visible: bool, on_monitor: bool, cloaked: bool) -> RecoverySnapshot {
     RecoverySnapshot { window_id: id, live_pid: pid, is_visible: visible,
         current_rect: Rect.new(5, 5, 100, 90), on_monitor, is_cloaked: cloaked, token_matches: true }

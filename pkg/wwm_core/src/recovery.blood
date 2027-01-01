@@ -30,13 +30,22 @@ pub fn RecoveryLedger.encode(ledger: RecoveryLedger) -> str {
 }
 
 priv fn decode_ledger(text: str) -> RecoveryLedger fails { std.Malformed, std.Overflow } {
-    let lines = text.lines().filter { line => !line.trim().is_empty() }
-    if text.contains("+") || lines.len() < 2 || lines[0].trim() != "wwm-recovery-v2" { fail std.Malformed { at: 0 } }
-    let owner = lines[1].trim().split(" ")
+    let lines: Vec<str> = []
+    for line in text.split("\n") {
+        // The native reader reserves one byte of its 256-byte buffer for NUL.
+        if line.len() > 255 { fail std.Malformed { at: 0 } }
+        for c in line.chars() {
+            if (c < 32 && c != '\t' && c != '\r') || c > 126 || c == '+' { fail std.Malformed { at: 0 } }
+        }
+        let trimmed = line.trim()
+        if !trimmed.is_empty() { lines.push(trimmed) }
+    }
+    if lines.len() < 2 || lines[0] != "wwm-recovery-v2" { fail std.Malformed { at: 0 } }
+    let owner = lines[1].split(" ")
     if owner.len() != 2 || owner[0] != "owner" { fail std.Malformed { at: 0 } }
     let ledger = RecoveryLedger { owner_pid: std.num.parse_u32(owner[1])?, entries: [] }
     for i in 2..lines.len() {
-        let f = lines[i].trim().split(" ")
+        let f = lines[i].split(" ")
         if f.len() != 11 { fail std.Malformed { at: 0 } }
         let token = std.num.parse_u64(f[10])?
         if token == 0 { fail std.Malformed { at: 0 } }
