@@ -39,14 +39,19 @@ pub fn Tree.insert(mut t: Tree, id: u64, beside: u64, auto_axis: bool) {
         while t.nodes[i].id == 0 { i = t.nodes[i].b }
     }
     let old = t.nodes[i]
+    let axis: SplitAxis = if auto_axis && old.rect.h > old.rect.w { .Vertical } else { .Horizontal }
+    if t.pending is .Some(pending) { axis = pending; t.pending = .None }
+    t.split_leaf(i, axis, old, leaf(id))
+}
+
+priv fn Tree.split_leaf(mut t: Tree, i: u64, axis: SplitAxis, first: TreeNode, second: TreeNode) {
     let branch = leaf(0)
-    branch.a = n
-    branch.b = n + 1
-    if auto_axis && old.rect.h > old.rect.w { branch.axis = .Vertical }
-    if t.pending is .Some(axis) { branch.axis = axis; t.pending = .None }
+    branch.axis = axis
+    branch.a = t.nodes.len()
+    branch.b = branch.a + 1
     t.nodes[i] = branch
-    t.nodes.push(old)
-    t.nodes.push(leaf(id))
+    t.nodes.push(first)
+    t.nodes.push(second)
 }
 
 priv fn Tree.parent(t: Tree, i: u64) -> u64 {
@@ -252,16 +257,7 @@ pub fn Tree.insert_at(mut t: Tree, id: u64, target: u64, zone: DropZone) {
     t.remove(id)
     let i = t.index(target)
     let old = t.nodes[i]
-    let branch = leaf(0)
-    branch.axis = if zone == .Left || zone == .Right { .Horizontal } else { .Vertical }
-    branch.a = t.nodes.len()
-    branch.b = branch.a + 1
-    t.nodes[i] = branch
-    if zone == .Left || zone == .Top {
-        t.nodes.push(leaf(id))
-        t.nodes.push(old)
-    } else {
-        t.nodes.push(old)
-        t.nodes.push(leaf(id))
-    }
+    let axis: SplitAxis = if zone == .Left || zone == .Right { .Horizontal } else { .Vertical }
+    if zone == .Left || zone == .Top { t.split_leaf(i, axis, leaf(id), old) }
+    else { t.split_leaf(i, axis, old, leaf(id)) }
 }
