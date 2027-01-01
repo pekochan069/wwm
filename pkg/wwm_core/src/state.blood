@@ -556,6 +556,7 @@ pub fn WmState.on_window_restored(mut s: WmState, info: WindowInfo) -> ApplyPlan
         if s.scratchpad_owner(info.id).is_some() { return s.plan() }
         s.windows[i].floating = classify_window(s.windows[i].info, s.config.rules).initial_state == .Floating || s.windows[i].floating
         s.attach(i, j)
+        if s.workspaces[j].fullscreen != info.id { s.workspaces[j].fullscreen = 0 }
         let p = s.plan()
         if j == s.current { p.focus_window = .Some(info.id) }
         return p
@@ -607,8 +608,7 @@ pub fn WmState.drag_preview(mut s: WmState, id: u64, px: i32, py: i32) -> Option
     let tiles = tree.layout_with_padding(mon.work_area, mon.dpi, ws.layout, s.config, ws.master_ratio, s.effective_bar_padding())
     for t in tiles {
         if t.id == id {
-            let rect = if ws.fullscreen == id { mon.bounds } else { t.rect }
-            return .Some(DropPreview { workspace: dest, target_window: target, zone, rect })
+            return .Some(DropPreview { workspace: dest, target_window: target, zone, rect: t.rect })
         }
     }
     .None
@@ -639,6 +639,7 @@ pub fn WmState.on_window_moved_sized_at(mut s: WmState, info: WindowInfo, px: i3
         }
     } else if s.resolve_drop(id, px, py) is .Some((dest, target, zone)) {
         let beside = s.workspaces[dest].focus()
+        s.workspaces[dest].fullscreen = 0
         s.workspaces[dest].tree.place_drop(id, target, zone, beside, s.config.auto_split_longest_side)
         s.revision += 1
         if src != dest {
@@ -929,6 +930,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
                 s.revision += 1
                 let ws = s.windows[i].ws
                 s.attach(i, ws)
+                if s.workspaces[ws].fullscreen != target_id { s.workspaces[ws].fullscreen = 0 }
                 if ws != s.current { s.select(ws) }
                 p.restore_window = .Some(target_id)
                 break
