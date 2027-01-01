@@ -114,6 +114,25 @@ Add a block to `wwm.toml` for each shortcut. Set `mode` to restrict a shortcut t
 # dir = "%USERPROFILE%"
 ```
 
+## Scratchpads
+
+Press Alt+Grave or run `wwmctl scratchpad term` to show a floating terminal on the current monitor. Toggle it again to hide it and return focus to the previous window. Switching workspaces leaves it visible on that monitor. Toggling from a different monitor brings it there. The actions `scratchpad <name>` and `toggle-scratchpad <name>` work in keybinds and through `wwmctl dispatch`.
+
+```toml
+[[scratchpad]]
+name = "term"
+key = "alt+grave"
+command = "wt.exe"
+exe = "WindowsTerminal.exe"
+width = 960
+height = 600
+center = true
+```
+
+wwm adopts the first matching managed window. If none exists, it launches `command` with optional `args` and `dir`. Repeated toggles wait for that window without launching duplicates. Omit `command` to use only existing windows. All supplied `exe`, `class_name` and `title` patterns must match (case-insensitive, with `*` and `?`). Without patterns, wwm matches the command filename with an optional `.exe` suffix.
+
+Give each scratchpad a unique name. The optional `key` overrides just its shortcut in the selected `mode` (default `default`). Windows start centered by default and remember manual moves and resizes. Once adopted, a scratchpad stays outside the tile layout. Hidden scratchpads use the configured `hide_method` and the recovery ledger, so clean shutdown or crash recovery restores them. Check their status with `wwmctl query state`.
+
 ## Status bar
 
 By default, `wwmbar` shows the active workspace and any workspace with windows on each monitor. To keep an empty inactive workspace visible, set `keep_alive = true` in its `[[workspace]]` entry. To show all workspace badges, set `show_empty_workspaces = true` in `[bar]`. Setting `show_workspaces = false` hides all badges.

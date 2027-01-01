@@ -390,3 +390,12 @@ action = "move-follow-workspace 9"
 # command = "code"
 # args = "."
 # dir = "%USERPROFILE%"
+
+# [[scratchpad]]
+# name = "term"
+# key = "alt+grave"
+# command = "wt.exe"
+# exe = "WindowsTerminal.exe"
+# width = 960
+# height = 600
+# center = true

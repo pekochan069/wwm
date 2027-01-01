@@ -424,6 +424,7 @@ pub enum Action {
     ReloadConfig
     Reconcile
     Exec(str)
+    ToggleScratchpad(str)
     Launch(LaunchSpec)
     Quit
 }
@@ -483,6 +484,7 @@ pub struct ApplyPlan {
     pub minimize_window: Option<u64>
     pub restore_window: Option<u64>
     pub close_window: Option<u64>
+    pub launch_scratchpad: Option<str>
     pub launch: Option<LaunchSpec>
     pub toggle_help: bool
     pub reconcile_requested: bool
@@ -498,6 +500,7 @@ pub fn ApplyPlan.empty() -> ApplyPlan {
         minimize_window: .None
         restore_window: .None
         close_window: .None
+        launch_scratchpad: .None
         launch: .None
         toggle_help: false
         reconcile_requested: false

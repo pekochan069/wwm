@@ -119,6 +119,7 @@ pub fn parse_action(s: str) -> Option<wwm_core.Action> {
     let rest = text[args[0].len()..text.len()].trim()
     if rest.is_empty() { return .None }
     match args[0] {
+        "scratchpad" | "toggle-scratchpad" => return .Some(.ToggleScratchpad(rest))
         "cycle-app" => return match rest {
             "next" => .Some(.CycleApp { forward: true })
             "prev" => .Some(.CycleApp { forward: false })
@@ -268,6 +269,16 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
                     index = c.rules.len()
                     c.rules.push(wwm_core.WindowRule.empty(""))
                 }
+                "[[scratchpad]]" => {
+                    index = c.scratchpads.len()
+                    c.scratchpads.push(wwm_core.ScratchpadConfig {
+                        name: "", command: "", args: "", dir: "", exe: .None, class_name: .None,
+                        title: .None, width: .None, height: .None, center: true
+                    })
+                    apps.push(wwm_core.KeybindConfig {
+                        mode: "default", stroke: wwm_core.KeyStroke { mods: 0, vk: 0 }, action: .ToggleScratchpad("")
+                    })
+                }
                 "[[app]]" => {
                     index = apps.len()
                     apps.push(wwm_core.KeybindConfig {
@@ -415,14 +426,36 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
                 let .Some(value) = parse_color(string_value(v, line)?) else { fail invalid(line, path) }
                 c.rules[index].border_color = .Some(value)
             }
-            "[[app]].key" => {
-                let .Some(value) = parse_key(string_value(v, line)?) else { fail invalid(line, path) }
-                apps[index].stroke = value
+            "[[scratchpad]].name" => {
+                let name = string_value(v, line)?.trim()
+                if name.is_empty() || name.len() > 256 { fail invalid(line, path) }
+                for pad in c.scratchpads {
+                    if pad.name == name { fail invalid(line, "duplicate scratchpad $name") }
+                }
+                c.scratchpads[index].name = name.clone()
+                apps[apps.len() - 1].action = .ToggleScratchpad(name)
             }
-            "[[app]].mode" => {
+            "[[scratchpad]].command" => {
+                let command = string_value(v, line)?.trim()
+                if command.is_empty() { fail invalid(line, path) }
+                c.scratchpads[index].command = command
+            }
+            "[[scratchpad]].args" => c.scratchpads[index].args = string_value(v, line)?
+            "[[scratchpad]].dir" => c.scratchpads[index].dir = string_value(v, line)?
+            "[[scratchpad]].exe" => c.scratchpads[index].exe = .Some(string_value(v, line)?)
+            "[[scratchpad]].class_name" => c.scratchpads[index].class_name = .Some(string_value(v, line)?)
+            "[[scratchpad]].title" => c.scratchpads[index].title = .Some(string_value(v, line)?)
+            "[[scratchpad]].width" => c.scratchpads[index].width = .Some(number(v, line, 1, 10000)?)
+            "[[scratchpad]].height" => c.scratchpads[index].height = .Some(number(v, line, 1, 10000)?)
+            "[[scratchpad]].center" => c.scratchpads[index].center = boolean(v, line)?
+            "[[scratchpad]].key" | "[[app]].key" => {
+                let .Some(value) = parse_key(string_value(v, line)?) else { fail invalid(line, path) }
+                apps[apps.len() - 1].stroke = value
+            }
+            "[[scratchpad]].mode" | "[[app]].mode" => {
                 let mode = string_value(v, line)?
                 if mode.trim().is_empty() { fail invalid(line, path) }
-                apps[index].mode = mode
+                apps[apps.len() - 1].mode = mode
             }
             "[[app]].command" | "[[app]].args" | "[[app]].dir" => {
                 let value = string_value(v, line)?
@@ -449,6 +482,7 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
     }
     validate(section, fields, start)?
     for app in apps {
+        if app.stroke.vk == 0 { continue }
         let i = c.keybinds.len()
         while i > 0 {
             i -= 1
@@ -463,6 +497,12 @@ pub fn parse(source: str) -> wwm_core.WmConfig fails { ConfigError } {
 
 priv fn validate(section: str, fields: Vec<str>, line: u64) fails { ConfigError } {
     if section == "[[workspace]]" && !fields.contains("name") { fail invalid(line, "workspace without name") }
+    if section == "[[scratchpad]]" {
+        if !fields.contains("name") { fail invalid(line, "scratchpad requires name") }
+        if !fields.contains("command") && !fields.contains("exe") && !fields.contains("class_name") && !fields.contains("title") {
+            fail invalid(line, "scratchpad requires command or match criteria")
+        }
+    }
     if section == "[[app]]" && (!fields.contains("key") || !fields.contains("command")) {
         fail invalid(line, "app requires key and command")
     }

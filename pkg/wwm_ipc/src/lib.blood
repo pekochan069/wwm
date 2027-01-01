@@ -89,7 +89,9 @@ priv fn route_with_inspect(s: wwm_core.WmState, line: str, inspector: (InspectTa
             "toggle-smart-gaps" | "toggle-cursor-follows-focus" | "animation on" | "animation off" | "animation toggle" => r.action = wwm_config.parse_action(cmd)
             _ => ()
         }
-        if cmd.starts_with("corner ") || cmd.starts_with("corner\t") ||
+        if cmd.starts_with("scratchpad ") || cmd.starts_with("scratchpad\t") ||
+           cmd.starts_with("toggle-scratchpad ") || cmd.starts_with("toggle-scratchpad\t") ||
+           cmd.starts_with("corner ") || cmd.starts_with("corner\t") ||
            cmd.starts_with("smart-gaps ") || cmd.starts_with("smart-gaps\t") ||
            cmd.starts_with("cursor-follows-focus ") || cmd.starts_with("cursor-follows-focus\t") {
             r.action = wwm_config.parse_action(cmd)

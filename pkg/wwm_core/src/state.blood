@@ -24,7 +24,23 @@ pub struct Managed {
     pub decision: WindowDecision
 }
 
+@derive(Copy, Eq, Show)
+pub enum ScratchpadPhase {
+    Absent
+    Launching
+    Hidden { window_id: u64 }
+    Visible { window_id: u64, monitor_id: u64, prev_focus: u64 }
+}
+
+pub struct ScratchpadSlot {
+    pub name: str
+    pub phase: ScratchpadPhase
+    pub saved_rect: Option<Rect>
+}
+
 pub struct WmState {
+    pub scratchpads: Vec<ScratchpadSlot>
+    pub active_scratchpad: Option<str>
     pub config: WmConfig
     pub monitors: Vec<MonitorInfo>
     pub workspaces: Vec<Workspace>
@@ -40,7 +56,8 @@ pub struct WmState {
 }
 
 pub fn WmState.new(move config: WmConfig) -> WmState {
-    let s = WmState { config, monitors: [], workspaces: [], windows: [], minimized_stack: [], current: 0, previous_workspace: .None, bar_active: false, revision: 1, paused: false, mode: "default", events: [] }
+    let s = WmState { config, scratchpads: [], active_scratchpad: .None, monitors: [], workspaces: [], windows: [], minimized_stack: [], current: 0, previous_workspace: .None, bar_active: false, revision: 1, paused: false, mode: "default", events: [] }
+    s.sync_scratchpads()
     let _ = s.configure()
     s
 }
@@ -103,6 +120,7 @@ pub fn WmState.reload(mut s: WmState, move config: WmConfig) -> ApplyPlan {
     }
     let reclassify = s.config.rules != config.rules
     s.config = config
+    s.sync_scratchpads()
     s.mode = "default"
     if s.configure() { s.revision += 1 }
     s.events.push(.ConfigReloaded)
@@ -113,11 +131,12 @@ pub fn WmState.reload(mut s: WmState, move config: WmConfig) -> ApplyPlan {
         // especially hidden windows whose monitor is only a fallback.
         let changed: Vec<(WindowInfo, u64)> = []
         for w in s.windows {
+            if s.scratchpad_owner(w.info.id).is_some() { continue }
             let decision = classify_window(w.info, s.config.rules)
             if decision != w.decision { changed.push((w.info.clone(), w.ws)) }
         }
         for (info, ws) in changed {
-            s.unmanage_window(info.id)
+            let _ = s.unmanage_window(info.id)
             let _ = s.on_window_shown(info)
             let i = s.index(info.id)
             if i < s.windows.len() && s.windows[i].decision.target_workspace.is_none() && s.windows[i].ws != ws {
@@ -305,6 +324,7 @@ priv fn WmState.resolve_workspace(mut s: WmState, name: str, m: u64) -> u64 {
 }
 
 priv fn WmState.select(mut s: WmState, j: u64) {
+    s.active_scratchpad = .None
     if s.current != j || !s.workspaces[j].active { s.revision += 1 }
     if j != s.current && s.current < s.workspaces.len() {
         s.previous_workspace = .Some(s.workspaces[s.current].name.clone())
@@ -382,6 +402,14 @@ pub fn WmState.on_window_shown(mut s: WmState, info: WindowInfo) -> ApplyPlan {
     if s.monitors.is_empty() || info.is_elevated || s.index(info.id) < s.windows.len() { return s.plan() }
     let decision = classify_window(info, s.config.rules)
     if !decision.manage { return s.plan() }
+    for k in 0..s.scratchpads.len() {
+        if s.scratchpads[k].phase == .Launching && scratchpad_matches(s.config.scratchpads[k], info) {
+            let i = s.windows.len()
+            s.windows.push(Managed { info: info.clone(), ws: s.current, floating: true, saved: info.rect, decision })
+            s.events.push(.WindowManaged { window_id: info.id, workspace: s.workspaces[s.current].name.clone() })
+            return s.show_scratchpad(k, i)
+        }
+    }
     let j = s.current
     for m in 0..s.monitors.len() {
         if s.monitors[m].id == info.monitor_id { j = s.active(m) }
@@ -415,22 +443,31 @@ priv fn WmState.after_detach(mut s: WmState, focused: bool) -> ApplyPlan {
     p
 }
 
-priv fn WmState.unmanage_window(mut s: WmState, id: u64) {
+priv fn WmState.unmanage_window(mut s: WmState, id: u64) -> Option<u64> {
+    let prev: Option<u64> = .None
+    let owner = s.scratchpad_owner(id)
+    if owner is .Some(k) {
+        if s.scratchpads[k].phase is .Visible { prev_focus, .. } { prev = .Some(prev_focus) }
+        s.scratchpads[k].phase = .Absent
+        if s.active_scratchpad == .Some(s.scratchpads[k].name.clone()) { s.active_scratchpad = .None }
+    }
     erase(mut s.minimized_stack, id)
     let i = s.index(id)
     if i < s.windows.len() {
         let j = s.windows[i].ws
-        s.workspaces[j].detach(id)
+        if owner.is_none() { s.workspaces[j].detach(id) }
         let _ = s.windows.try_remove(i)
         s.revision += 1
         s.events.push(.WindowUnmanaged { window_id: id })
     }
+    prev
 }
 
 pub fn WmState.on_window_destroyed(mut s: WmState, id: u64) -> ApplyPlan {
     let focused = id != 0 && s.workspaces[s.current].focus() == id
-    s.unmanage_window(id)
+    let prev = s.unmanage_window(id)
     s.reset_transient_workspaces()
+    if prev is .Some(target) { return s.return_focus(target) }
     s.after_detach(focused)
 }
 
@@ -446,6 +483,15 @@ pub fn WmState.on_window_focused(mut s: WmState, id: u64) -> ApplyPlan {
     let i = s.index(id)
     if i < s.windows.len() && !s.windows[i].info.is_minimized {
         let j = s.windows[i].ws
+        if s.scratchpad_owner(id) is .Some(k) {
+            if s.scratchpads[k].phase is .Visible { monitor_id, .. } {
+                let dest = s.active(s.scratchpad_monitor(monitor_id))
+                if dest != s.current { s.select(dest) }
+                s.active_scratchpad = .Some(s.scratchpads[k].name.clone())
+            }
+            return s.plan()
+        }
+        s.active_scratchpad = .None
         if s.workspaces[j].focus() != id { s.revision += 1 }
         if j != s.current { s.select(j) }
         if s.workspaces[j].fullscreen != id { s.workspaces[j].fullscreen = 0 }
@@ -466,6 +512,10 @@ pub fn WmState.on_window_minimized(mut s: WmState, id: u64) -> ApplyPlan {
     let focused = id != 0 && s.workspaces[s.current].focus() == id
     let i = s.index(id)
     if i < s.windows.len() && !s.windows[i].info.is_minimized {
+        if s.scratchpad_owner(id) is .Some(k) {
+            s.windows[i].info.is_minimized = true
+            return s.hide_scratchpad(k)
+        }
         s.revision += 1
         let j = s.windows[i].ws
         s.workspaces[j].detach(id)
@@ -484,6 +534,7 @@ pub fn WmState.on_window_restored(mut s: WmState, info: WindowInfo) -> ApplyPlan
         let j = s.windows[i].ws
         s.windows[i].info = info.clone()
         s.windows[i].info.is_minimized = false
+        if s.scratchpad_owner(info.id).is_some() { return s.plan() }
         s.windows[i].floating = classify_window(s.windows[i].info, s.config.rules).initial_state == .Floating || s.windows[i].floating
         s.attach(i, j)
         let p = s.plan()
@@ -554,6 +605,10 @@ pub fn WmState.on_window_moved_sized_at(mut s: WmState, info: WindowInfo, px: i3
     if i == s.windows.len() || s.windows[i].info.is_minimized { return s.plan() }
     if s.windows[i].info != info { s.revision += 1 }
     s.windows[i].info = info.clone()
+    if s.scratchpad_owner(id) is .Some(k) {
+        s.scratchpads[k].saved_rect = .Some(info.rect)
+        return s.plan()
+    }
     let src = s.windows[i].ws
     let follow = src == s.current && s.workspaces[src].focus() == id
     if s.windows[i].floating {
@@ -651,8 +706,9 @@ pub fn WmState.plan(mut s: WmState) -> ApplyPlan {
         for floating in [false, true] {
             for w in s.windows {
                 if w.ws != j || w.floating != floating || w.info.is_minimized { continue }
+                if s.scratchpad_owner(w.info.id).is_some() { continue }
                 let id = w.info.id
-                let active = j == s.current && focus == id
+                let active = j == s.current && focus == id && s.active_scratchpad.is_none()
                 let visible = ws.active && (ws.fullscreen == 0 || ws.fullscreen == id)
                 let r = w.saved_rect(mon.work_area)
                 for t in tiles { if t.id == id { r = t.rect; break } }
@@ -672,6 +728,7 @@ pub fn WmState.plan(mut s: WmState) -> ApplyPlan {
             }
         }
     }
+    s.place_scratchpads(mut p)
     p
 }
 
@@ -755,7 +812,7 @@ priv fn WmState.app_focus_target(s: WmState, j: u64, id: u64, forward: bool) -> 
     let candidates: Vec<u64> = []
     let position: Option<u64> = .None
     for w in s.windows {
-        if w.ws != j || w.info.is_minimized { continue }
+        if w.ws != j || w.info.is_minimized || s.scratchpad_owner(w.info.id).is_some() { continue }
         if !std.text.eq_ignore_ascii_case(w.info.exe_name, s.windows[i].info.exe_name) { continue }
         if w.info.id == id { position = .Some(candidates.len()) }
         candidates.push(w.info.id)
@@ -779,7 +836,7 @@ priv fn WmState.focus_target(mut s: WmState, j: u64, id: u64, d: Direction) -> O
     }
     let area = s.monitors[s.workspaces[j].monitor].work_area
     for w in s.windows {
-        if w.ws == j && w.floating && !w.info.is_minimized {
+        if w.ws == j && w.floating && !w.info.is_minimized && s.scratchpad_owner(w.info.id).is_none() {
             tiles.push(Tile { id: w.info.id, rect: w.saved_rect(area) })
         }
     }
@@ -830,6 +887,7 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
         .Quit => p.quit_requested = true
         .ReloadConfig => p.reload_requested = true
         .Reconcile => p.reconcile_requested = true
+        .ToggleScratchpad(name) => return s.toggle_scratchpad(name)
         .Launch(spec) => p.launch = .Some(spec.clone())
         .Exec(cmd) => p.launch = .Some(LaunchSpec { command: cmd.clone(), args: "", dir: "" })
         .RestoreMinimized => {
@@ -845,8 +903,18 @@ pub fn WmState.dispatch_action(mut s: WmState, action: Action) -> ApplyPlan {
                 break
             }
         }
-        .MinimizeFocused => { if id != 0 { p.minimize_window = .Some(id) } }
-        .CloseFocused => { if id != 0 { p.close_window = .Some(id) } }
+        .MinimizeFocused | .CloseFocused => {
+            let target = id
+            if s.active_scratchpad is .Some(name) {
+                for slot in s.scratchpads {
+                    if slot.name == name { target = slot.phase.window_id() ?? id; break }
+                }
+            }
+            if target != 0 {
+                if action == .MinimizeFocused { p.minimize_window = .Some(target) }
+                else { p.close_window = .Some(target) }
+            }
+        }
         .EnterMode(mode) => s.set_mode(mode)
         .ExitMode => s.set_mode("default")
         .ToggleHelp => p.toggle_help = true
@@ -1010,4 +1078,186 @@ pub fn WmState.set_paused(mut s: WmState, paused: bool) {
     s.paused = paused
     if paused { s.mode = "default" }
     s.events.push(.PausedChanged { paused })
+}
+
+priv fn WmState.toggle_scratchpad(mut s: WmState, name: str) -> ApplyPlan {
+    for k in 0..s.scratchpads.len() {
+        if s.scratchpads[k].name != name { continue }
+        if s.scratchpads[k].phase is .Visible { monitor_id, .. } {
+            if s.scratchpad_monitor(monitor_id) == s.workspaces[s.current].monitor { return s.hide_scratchpad(k) }
+        }
+        if s.scratchpads[k].phase.window_id() is .Some(id) {
+            let i = s.index(id)
+            if i < s.windows.len() { return s.show_scratchpad(k, i) }
+            s.scratchpads[k].phase = .Absent
+        }
+        let cfg = s.config.scratchpads[k]
+        if s.scratchpads[k].phase == .Launching { return s.plan() }
+        for i in 0..s.windows.len() {
+            let id = s.windows[i].info.id
+            if s.scratchpad_owner(id).is_some() || !scratchpad_matches(cfg, s.windows[i].info) { continue }
+            let ws = s.windows[i].ws
+            s.workspaces[ws].detach(id)
+            return s.show_scratchpad(k, i)
+        }
+        if cfg.command.is_empty() { return s.plan() }
+        s.scratchpads[k].phase = .Launching
+        s.revision += 1
+        let p = s.plan()
+        p.launch = .Some(LaunchSpec { command: cfg.command.clone(), args: cfg.args.clone(), dir: cfg.dir.clone() })
+        p.launch_scratchpad = .Some(name.clone())
+        return p
+    }
+    s.plan()
+}
+
+pub fn WmState.on_scratchpad_launch_failed(mut s: WmState, name: str) {
+    for slot in mut s.scratchpads {
+        if slot.name == name && slot.phase == .Launching {
+            slot.phase = .Absent
+            s.revision += 1
+            return
+        }
+    }
+}
+
+pub fn scratchpad_matches(config: ScratchpadConfig, info: WindowInfo) -> bool {
+    if config.exe.is_some() || config.class_name.is_some() || config.title.is_some() {
+        let rule = WindowRule.empty(config.name)
+        rule.exe = config.exe.clone()
+        rule.class_name = config.class_name.clone()
+        rule.title = config.title.clone()
+        return rule_matches(rule, info)
+    }
+    let parts = config.command.replace("\"", "").replace("\\", "/").split("/")
+    let base = parts[parts.len() - 1]
+    if base.is_empty() { return false }
+    let has_suffix = base.len() >= 4 && base.byte(base.len() - 4) == '.' &&
+        std.text.eq_ignore_ascii_case(base[base.len() - 4..base.len()], ".exe")
+    std.text.eq_ignore_ascii_case(base, info.exe_name) ||
+        (!has_suffix && std.text.eq_ignore_ascii_case("$base.exe", info.exe_name))
+}
+
+pub fn ScratchpadPhase.window_id(phase: ScratchpadPhase) -> Option<u64> {
+    match phase {
+        .Visible { window_id, .. } => .Some(window_id)
+        .Hidden { window_id } => .Some(window_id)
+        _ => .None
+    }
+}
+
+pub fn WmState.scratchpad_owner(s: WmState, id: u64) -> Option<u64> {
+    for k in 0..s.scratchpads.len() {
+        if s.scratchpads[k].phase.window_id() == .Some(id) { return .Some(k) }
+    }
+    .None
+}
+
+priv fn WmState.show_scratchpad(mut s: WmState, k: u64, i: u64) -> ApplyPlan {
+    let window_id = s.windows[i].info.id
+    let monitor_id = s.monitors[s.workspaces[s.current].monitor].id
+    let prev_focus = s.workspaces[s.current].focus()
+    let restore = s.windows[i].info.is_minimized
+    if restore {
+        erase(mut s.minimized_stack, window_id)
+        s.windows[i].info.is_minimized = false
+    }
+    s.windows[i].floating = true
+    s.windows[i].ws = s.current
+    s.scratchpads[k].phase = .Visible { window_id, monitor_id, prev_focus }
+    s.active_scratchpad = .Some(s.scratchpads[k].name.clone())
+    s.revision += 1
+    let p = s.plan()
+    if restore { p.restore_window = .Some(window_id) }
+    p.focus_window = .Some(window_id)
+    p
+}
+
+priv fn WmState.return_focus(mut s: WmState, prev: u64) -> ApplyPlan {
+    let i = s.index(prev)
+    let valid = i < s.windows.len() && s.windows[i].ws == s.current &&
+        !s.windows[i].info.is_minimized && s.scratchpad_owner(prev).is_none()
+    let target = if valid { prev } else { s.workspaces[s.current].focus() }
+    let p = s.plan()
+    if target != 0 { p.focus_window = .Some(target) }
+    p
+}
+
+priv fn WmState.hide_scratchpad(mut s: WmState, k: u64) -> ApplyPlan {
+    let .Visible { window_id, prev_focus, .. } = s.scratchpads[k].phase else { return s.plan() }
+    s.scratchpads[k].phase = .Hidden { window_id }
+    if s.active_scratchpad == .Some(s.scratchpads[k].name.clone()) { s.active_scratchpad = .None }
+    s.revision += 1
+    s.return_focus(prev_focus)
+}
+
+priv fn WmState.scratchpad_monitor(s: WmState, id: u64) -> u64 {
+    for m in 0..s.monitors.len() {
+        if s.monitors[m].id == id { return m }
+    }
+    s.primary_monitor_index()
+}
+
+priv fn WmState.place_scratchpads(s: WmState, mut p: ApplyPlan) {
+    let border = s.config.border
+    for k in 0..s.scratchpads.len() {
+        let slot = s.scratchpads[k]
+        let .Some(id) = slot.phase.window_id() else { continue }
+        let i = s.index(id)
+        if i == s.windows.len() { continue }
+        let w = s.windows[i]
+        let cfg = s.config.scratchpads[k]
+        let visible = slot.phase is .Visible { .. }
+        let m = if slot.phase is .Visible { monitor_id, .. } { s.scratchpad_monitor(monitor_id) }
+            else { s.workspaces[w.ws].monitor }
+        let mon = s.monitors[m]
+        let area = mon.work_area
+        let r = slot.saved_rect ?? w.info.rect
+        if slot.saved_rect.is_none() {
+            r.w = cfg.width ?? r.w
+            r.h = cfg.height ?? r.h
+        }
+        r.w = std.num.clamp(r.w, 1, area.w)
+        r.h = std.num.clamp(r.h, 1, area.h)
+        if (cfg.center && slot.saved_rect.is_none()) || !r.intersects(area) {
+            r.x = area.x + (area.w - r.w) / 2
+            r.y = area.y + (area.h - r.h) / 2
+        }
+        r.x = std.num.clamp(r.x, area.x, area.right() - r.w)
+        r.y = std.num.clamp(r.y, area.y, area.bottom() - r.h)
+        let active = visible && s.active_scratchpad == .Some(slot.name)
+        let color = if active { border.active_color } else { border.inactive_color }
+        p.placements.push(WindowPlacement {
+            window_id: id, visible_rect: r, outer_rect: r.expand_for_frame(w.info.frame_insets),
+            visible, topmost: false, raise: visible, border_color: color, corner: s.config.corner_preference
+        })
+        if active && border.enabled && border.use_overlay {
+            p.border = .Some(BorderTarget { monitor_id: mon.id, clip: Rect.empty(), window_id: id,
+                rect: r, color, width: scale_px(border.width, mon.dpi), visible })
+        }
+    }
+}
+
+// Keep slots in config order so matching and placement share the same index.
+priv fn WmState.sync_scratchpads(mut s: WmState) {
+    let old = std.mem.replace(mut s.scratchpads, [])
+    for cfg in s.config.scratchpads {
+        let next = ScratchpadSlot { name: cfg.name.clone(), phase: .Absent, saved_rect: .None }
+        for slot in old {
+            if slot.name == cfg.name { next = slot.clone(); break }
+        }
+        s.scratchpads.push(next)
+    }
+    for slot in old {
+        let .Some(id) = slot.phase.window_id() else { continue }
+        if s.scratchpad_owner(id).is_some() { continue }
+        if s.active_scratchpad == .Some(slot.name.clone()) { s.active_scratchpad = .None }
+        let i = s.index(id)
+        if i == s.windows.len() { continue }
+        let j = s.windows[i].ws
+        s.windows[i].saved = slot.saved_rect ?? s.windows[i].info.rect
+        s.windows[i].decision = classify_window(s.windows[i].info, s.config.rules)
+        if s.windows[i].info.is_minimized { s.remember_minimized(id) }
+        s.attach(i, j)
+    }
 }

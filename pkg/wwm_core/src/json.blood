@@ -85,6 +85,22 @@ pub fn WmState.json(s: WmState, query: str) -> str {
     let w = std.json.Writer.new()
     w.begin_object()
     if query == "state" {
+        w.key("scratchpads")
+        w.begin_array()
+        for slot in s.scratchpads {
+            w.begin_object()
+            w.field_str("name", slot.name)
+            let phase = match slot.phase {
+                .Absent => "absent"
+                .Launching => "launching"
+                .Hidden { .. } => "hidden"
+                .Visible { .. } => "visible"
+            }
+            w.field_str("state", phase)
+            w.field("window_id", slot.phase.window_id())
+            w.end_object()
+        }
+        w.end_array()
         w.field_bool("bar_active", s.bar_active)
         w.key("bar")
         w.begin_object()
@@ -162,6 +178,9 @@ pub fn WmState.json(s: WmState, query: str) -> str {
         for a in s.windows {
             w.begin_object()
             w.field_u64("id", a.info.id)
+            if s.scratchpad_owner(a.info.id) is .Some(k) {
+                w.field_str("scratchpad", s.scratchpads[k].name)
+            }
             w.field_str("title", a.info.title)
             w.field_str("exe", a.info.exe_name)
             w.field_str("class", a.info.class_name)

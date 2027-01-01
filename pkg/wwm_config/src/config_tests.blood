@@ -438,3 +438,29 @@ test "workspace monitor bindings accept indices and quoted identifiers or patter
         assert app_error_line("$source$value") == 3
     }
 }
+
+test "scratchpad shortcuts extend default bindings" {
+    let source = "[[scratchpad]]\nname=' term '\nkey='alt+h'\ncommand='wt'\nargs='-w new'\ndir='home'\nexe='WindowsTerminal.exe'\nwidth=800\nheight=500\ncenter=false"
+    assert app_error_line(source) == 0
+    let c = parse(source)?
+    assert c.keybinds.len() == wwm_core.WmConfig.default_config().keybinds.len()
+    assert c.scratchpads == [wwm_core.ScratchpadConfig {
+        name: "term", command: "wt", args: "-w new", dir: "home", exe: .Some("WindowsTerminal.exe"),
+        width: .Some(800), height: .Some(500), center: false, class_name: .None, title: .None
+    }]
+    assert c.keybinds[c.keybinds.len() - 1].action == .ToggleScratchpad("term")
+    assert parse_action("scratchpad term") == .Some(.ToggleScratchpad("term"))
+    assert parse_action("toggle-scratchpad term") == parse_action("scratchpad term")
+    assert parse_action("scratchpad ").is_none()
+    assert default_toml().contains("# [[scratchpad]]")
+}
+
+test "scratchpad validation requires unique names and a match or command" {
+    let valid = "[[scratchpad]]\nname='term'\ntitle='Terminal*'"
+    for source in ["[[scratchpad]]\nexe='x'", "$valid\n$valid", "[[scratchpad]]\nname='x'",
+                   "$valid\nwidth=0", "$valid\nheight=10001", "[[scratchpad]]\nname=' '\ncommand='wt'"] {
+        assert app_error_line(source) > 0
+    }
+    assert parse(valid)?.keybinds == wwm_core.WmConfig.default_config().keybinds
+    assert parse(valid)?.scratchpads[0].center
+}
