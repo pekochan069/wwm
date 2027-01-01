@@ -1,6 +1,6 @@
 namespace wwmctl
 
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Net } fails { std.sys.IoError } {
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Net, wwm_win32.Win32 } fails { std.sys.IoError } {
     let port: u16 = 6123
     let parts: Vec<str> = []
     let i: u64 = 0
@@ -15,13 +15,24 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Net } fails { s
         i += 1
     }
     if parts.is_empty() || parts[0] == "--help" {
-        std.sys.Stdio.write_out("wwmctl [--port PORT] ping | query [state|windows|monitors|workspaces] | dispatch ACTION | subscribe | reload | reconcile\nwwmctl [--port PORT] pause | resume | animation on|off|toggle | smart-gaps on|off|toggle | cursor-follows-focus on|off|toggle | corner default|square|round|round_small|toggle\n")?
+        std.sys.Stdio.write_out("wwmctl [--port PORT] ping | query [state|windows|monitors|workspaces] | dispatch ACTION | subscribe | reload | reconcile\nwwmctl recover (offline)\nwwmctl [--port PORT] pause | resume | animation on|off|toggle | smart-gaps on|off|toggle | cursor-follows-focus on|off|toggle | corner default|square|round|round_small|toggle\n")?
+        return 0
+    }
+    if parts.len() == 1 && parts[0] == "recover" {
+        if wwm_win32.Win32.is_running() {
+            std.sys.Stdio.eprintln("wwmctl: daemon is running; quit wwm before running recover or use reconcile")
+            return 1
+        }
+        let _ = wwm_win32.Win32.init_dpi()
+        let n = wwm_win32.Win32.recover_default()
+        if n < 0 { std.sys.Stdio.eprintln("wwmctl: could not acquire daemon lock"); return 1 }
+        std.sys.Stdio.write_out("{\"recovered\":$n}\n")?
         return 0
     }
     wwm_ipc.client(port, std.text.join(parts, " "))?
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, wwm_win32.Win32 } {
     run(std.os.args()) catch {
         std.sys.IoError { .. } => {
             std.sys.Stdio.eprintln("wwmctl: connection or I/O failure")

@@ -4,5 +4,6 @@ Package {
     deps: [
         Dep { name: "wwm_core" }
         Dep { name: "wwm_ipc" }
+        Dep { name: "wwm_win32", allow_ffi: true }
     ]
 }

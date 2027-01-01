@@ -89,3 +89,31 @@ test "focus point stays inside negative one pixel bounds" {
         assert buf[0].x == -3 && buf[0].y == -1
     }
 }
+
+test "native recovery only restores matching windows still concealed" {
+    provide { Win32Ffi } {
+        assert Win32Ffi.recovery_should_restore(1, 1, 7, 7, 0, 0, 0, 1, 0) == 1
+        assert Win32Ffi.recovery_should_restore(1, 1, 7, 7, 1, 0, 0, 1, 0) == 0
+        assert Win32Ffi.recovery_should_restore(1, 0, 7, 7, 0, 0, 0, 1, 0) == 0
+        assert Win32Ffi.recovery_should_restore(1, 1, 0, 0, 0, 0, 0, 1, 0) == 0
+        assert Win32Ffi.recovery_should_restore(2, 1, 7, 8, 1, 0, 0, 0, 0) == 0
+        assert Win32Ffi.recovery_should_restore(2, 1, 7, 7, 1, 0, 0, 0, 0) == 1
+        assert Win32Ffi.recovery_should_restore(2, 1, 7, 7, 1, -30000, 0, 1, 0) == 1
+        assert Win32Ffi.recovery_should_restore(2, 1, 7, 7, 1, 0, -30000, 1, 0) == 1
+        assert Win32Ffi.recovery_should_restore(2, 1, 7, 7, 1, -29999, 0, 1, 0) == 0
+        assert Win32Ffi.recovery_should_restore(3, 1, 7, 7, 1, 0, 0, 1, 1) == 1
+        assert Win32Ffi.recovery_should_restore(3, 1, 7, 7, 1, 0, 0, 1, 0) == 0
+        assert Win32Ffi.recovery_should_restore(4, 1, 7, 7, 0, 0, 0, 0, 1) == 0
+    }
+}
+
+test "native recovery consumes an isolated ledger with nonexistent windows" {
+    provide { std.sys.Host, Win32Ffi } {
+        let path = "wwm-recovery-test-${std.sys.Clock.now()}.tmp"
+        assert !std.sys.Fs.exists(path)?
+        std.sys.write_text(path, "wwm-recovery-v1\nowner 123\n0 4294967295 1 0 0 10 10 0 0 0\n")?
+        assert Win32Ffi.recover_path(std.bytes.of_str(path)) == 0
+        assert !std.sys.Fs.exists(path)?
+        assert Win32Ffi.recover_path(std.bytes.of_str(path)) == 0
+    }
+}

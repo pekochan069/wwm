@@ -295,6 +295,8 @@ priv fn Desktop.run(mut d: Desktop) -> u8 needs { std.sys.Net, std.sys.Fs, std.s
     }
     defer wwm_win32.Win32.bar_stop()
     defer wwm_win32.Win32.shutdown()
+    let recovered = wwm_win32.Win32.recover_default()
+    if recovered > 0 { std.sys.Stdio.eprintln("wwm: recovered $recovered hidden window(s)") }
     d.refresh()
     d.sync_bar(server.has_bar_peers(), now_ms())
     d.initialized = true
@@ -352,6 +354,7 @@ priv fn default_path() -> str needs { std.sys.Env, std.sys.Fs, wwm_win32.Win32 }
 
 priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } fails { std.sys.IoError } {
     let path = "wwm.toml"
+    let recover = false
     let probe = false
     let dry = false
     let init = false
@@ -364,7 +367,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, 
     while i < args.len() {
         match args[i] {
             "--help" => {
-                std.sys.Stdio.write_out("wwm [--config PATH] [--foreground | --autostart enable|disable|status | --probe | --dry-run | --init-config [PATH]]\nStarts in the background by default. Use -f or --foreground for console output. Alt+Shift+E quits.\n")?
+                std.sys.Stdio.write_out("wwm [--config PATH] [--foreground | --autostart enable|disable|status | --recover | --probe | --dry-run | --init-config [PATH]]\nStarts in the background by default. Use -f or --foreground for console output. Alt+Shift+E quits.\n")?
                 return 0
             }
             "--foreground" | "-f" => foreground = true
@@ -382,6 +385,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, 
                     _ => { std.sys.Stdio.eprintln("wwm: expected enable, disable or status"); return 2 }
                 }
             }
+            "--recover" => recover = true
             "--probe" => probe = true
             "--dry-run" => dry = true
             "--init-config" => {
@@ -401,13 +405,24 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, 
         }
         i += 1
     }
-    if (init && (dry || probe || foreground || daemon)) ||
+    if (recover && (probe || dry || init || !autostart.is_empty() || foreground || daemon)) ||
+        (init && (dry || probe || foreground || daemon)) ||
         (probe && (dry || foreground || daemon)) ||
         (!autostart.is_empty() && (dry || init || probe)) {
         std.sys.Stdio.eprintln("wwm: choose one command, see --help")
         return 2
     }
     let _ = wwm_win32.Win32.init_dpi()
+    if recover {
+        if wwm_win32.Win32.is_running() {
+            std.sys.Stdio.eprintln("wwm: daemon is running; quit wwm before running recover or use reconcile")
+            return 1
+        }
+        let n = wwm_win32.Win32.recover_default()
+        if n < 0 { std.sys.Stdio.eprintln("wwm: could not acquire daemon lock"); return 1 }
+        std.sys.Stdio.write_out("wwm: recovered $n hidden window(s)\n")?
+        return 0
+    }
     if probe {
         let monitors = wwm_win32.Win32.list_monitors()
         let windows = wwm_win32.Win32.list_windows()
