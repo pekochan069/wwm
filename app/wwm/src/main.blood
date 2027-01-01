@@ -16,6 +16,8 @@ priv struct Desktop {
     ready_event: str
     last_ws: u64
     last_mon: u64
+    dragging_id: u64
+    drag_start_rect: Option<wwm_core.Rect>
     drag_override: Option<(u64, wwm_core.Rect)>
 }
 
@@ -96,6 +98,7 @@ priv fn Desktop.apply(mut d: Desktop, p: wwm_core.ApplyPlan) needs { wwm_win32.W
     let c = d.state.config
     wwm_win32.Win32.sync_keys(c.keybinds, d.state.mode, d.state.paused)
     if d.state.paused {
+        d.clear_drag()
         d.pointer.pending_warp = .None
         d.animator.clear()
         d.border = .None
@@ -162,6 +165,7 @@ priv fn Desktop.reload(mut d: Desktop, force: bool) needs { std.sys.Fs, std.sys.
         std.Malformed { .. } => { std.sys.Stdio.eprintln("wwm: expected UTF-8"); return }
     }
     if !force && !wwm_config.changed(d.source, source) { return }
+    d.clear_drag()
     d.source = source.clone()
     let config = wwm_config.parse(source) catch {
         wwm_config.ConfigError { line, message } => {
@@ -190,6 +194,25 @@ priv fn Desktop.remove_window(mut d: Desktop, id: u64) needs { std.sys.Stdio, st
     d.animator.remove(id)
     let p = d.state.on_window_destroyed(id)
     d.apply(p)
+}
+
+priv fn Desktop.clear_drag(mut d: Desktop) needs { wwm_win32.Win32 } {
+    d.dragging_id = 0
+    d.drag_start_rect = .None
+    wwm_win32.Win32.drag_preview_hide()
+}
+
+priv fn drop_point(rect: wwm_core.Rect) -> (i32, i32) needs { wwm_win32.Win32 } {
+    wwm_win32.Win32.cursor_pos() ?? (rect.center_x(), rect.center_y())
+}
+
+priv fn Desktop.preview_drag(mut d: Desktop, rect: wwm_core.Rect) needs { wwm_win32.Win32 } {
+    let (x, y) = drop_point(rect)
+    if d.state.drag_preview(d.dragging_id, x, y) is .Some(preview) {
+        let mon = d.state.monitors[d.state.workspaces[preview.workspace].monitor]
+        let border = d.state.config.border
+        wwm_win32.Win32.drag_preview_show(preview.rect, border.active_color, wwm_core.scale_px(border.width, mon.dpi))
+    } else { wwm_win32.Win32.drag_preview_hide() }
 }
 
 priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, wwm_win32.Win32 } {
@@ -232,6 +255,10 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
     if d.state.paused { return }
     let i = d.state.index(id)
     let known = i < d.state.windows.len()
+    let start: Option<wwm_core.Rect> = if d.dragging_id == id { d.drag_start_rect } else { .None }
+    if e.kind == 6 || (d.dragging_id == id && (e.kind == 2 || e.kind == 3 || e.kind == 8)) {
+        d.clear_drag()
+    }
     if e.kind == 3 {
         if known { d.remove_window(id) }
         return
@@ -249,6 +276,11 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
         return
     }
     if e.kind == 5 {
+        d.clear_drag()
+        if known && !d.state.windows[i].floating {
+            d.dragging_id = id
+            d.drag_start_rect = .Some(d.state.windows[i].info.rect)
+        }
         if d.pointer.pending_warp == .Some(id) { d.pointer.pending_warp = .None }
         d.animator.remove(id)
         return
@@ -257,14 +289,18 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
         if d.border is .Some(b) {
             if b.window_id == id && !d.animator.is_active() { wwm_win32.Win32.border(d.border) }
         }
-        if !known || d.animator.is_active() { return }
+        if !known || (d.animator.is_active() && d.dragging_id != id) { return }
     }
     let .Some(info) = wwm_win32.Win32.window(id) else {
+        if d.dragging_id == id { d.clear_drag() }
         if known && e.kind == 2 { d.remove_window(id) }
         return
     }
     if e.kind == 7 || e.kind == 10 {
         if known {
+            if e.kind == 7 && d.dragging_id == id && !d.state.windows[i].floating {
+                d.preview_drag(info.rect)
+            }
             d.state.on_window_title_changed(id, info.title)
             d.state.windows[i].info.rect = info.rect
             d.state.windows[i].info.frame_insets = info.frame_insets
@@ -277,7 +313,14 @@ priv fn Desktop.event(mut d: Desktop, e: wwm_win32.Event) needs { std.sys.Fs, st
     let p = match e.kind {
         1 => d.state.on_window_shown(info)
         2 => d.state.on_window_destroyed(id)
-        6 => d.state.on_window_moved_sized(info)
+        6 => {
+            if start == .Some(info.rect) || (start.is_none() && !d.state.windows[i].floating) {
+                d.state.plan()
+            } else {
+                let (x, y) = drop_point(info.rect)
+                d.state.on_window_moved_sized_at(info, x, y)
+            }
+        }
         8 => d.state.on_window_minimized(id)
         9 => d.state.on_window_restored(info)
         _ => return
@@ -508,7 +551,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Fs, 
     let desktop = Desktop { state, animator: wwm_core.Animator.new(), targets: [], border: .None,
         source, path, pointer: wwm_core.FocusPointer { hover: 0, pending_warp: .None },
         bar_retry_at: 0, running: true, initialized: false, autostart: false,
-        explicit_config: explicit, ready_event, last_ws: 0, last_mon: 0, drag_override: .None }
+        explicit_config: explicit, ready_event, last_ws: 0, last_mon: 0, dragging_id: 0, drag_start_rect: .None, drag_override: .None }
     desktop.run()?
 }
 

@@ -2291,3 +2291,94 @@ test "inspection JSON includes flags and matching rule details" {
     assert all.contains("\"manage\":false")
     assert all.contains("\"matched_rules\":[]")
 }
+
+test "drag preview overlay is excluded from management and inspection" {
+    let overlay = WindowInfo.default_normal(77, "Preview", "wwm.exe", 1)
+    overlay.class_name = "WwmDragPreview"
+    assert !classify_window(overlay, []).manage
+    assert !inspect_window(overlay, []).decision.manage
+}
+
+test "drag zones use normalized fifths with horizontal edges winning ties" {
+    let r = Rect.new(-100, 20, 400, 100)
+    assert classify_drop_zone(r, 100, 70, true) == .Center
+    assert classify_drop_zone(r, -20, 40, true) == .Center
+    assert classify_drop_zone(r, -60, 30, true) == .Left
+    assert classify_drop_zone(r, 260, 110, true) == .Right
+    assert classify_drop_zone(r, -40, 30, true) == .Top
+    assert classify_drop_zone(r, 100, 119, true) == .Bottom
+    assert classify_drop_zone(r, -99, 70, false) == .Center
+    assert classify_drop_zone(Rect.empty(), 0, 0, true) == .Center
+}
+
+priv fn placement_rect(p: ApplyPlan, id: u64) -> Rect {
+    for w in p.placements { if w.window_id == id { return w.visible_rect } }
+    assert false
+    Rect.empty()
+}
+
+test "drag preview matches committed placement across tree zones and monitors" {
+    for cross in [false, true] {
+        for zone in [DropZone.Center, DropZone.Left, DropZone.Right, DropZone.Top, DropZone.Bottom] {
+            let s = two_panes()
+            let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 144)])
+            let _ = s.on_window_shown(WindowInfo.default_normal(3, "C", "app", 2))
+            let _ = s.set_bar_active(true)
+            let target: u64 = if cross { 3 } else { 1 }
+            let dest = s.windows[target - 1].ws
+            s.workspaces[dest].tree.pending = .Some(.Vertical)
+            let before = s.plan()
+            let r = placement_rect(before, target)
+            let x = if zone == .Left { r.x } else if zone == .Right { r.right() - 1 } else { r.center_x() }
+            let y = if zone == .Top { r.y } else if zone == .Bottom { r.bottom() - 1 } else { r.center_y() }
+            let .Some(preview) = s.drag_preview(2, x, y) else { assert false; return }
+            assert preview.workspace == dest && preview.target_window == target && preview.zone == zone
+            assert placement_rect(s.plan(), 2) == placement_rect(before, 2)
+            assert s.workspaces[dest].tree.pending == .Some(.Vertical)
+            let info = s.windows[1].info.clone()
+            let after = s.on_window_moved_sized_at(info, x, y)
+            let a = placement_rect(after, 2)
+            let b = placement_rect(after, target)
+            assert preview.rect == a && s.windows[1].ws == dest
+            if zone != .Center { assert s.workspaces[dest].tree.pending == .Some(.Vertical) }
+            match zone {
+                .Center => if !cross { assert a == r } else { assert a.y < b.y }
+                .Left => assert a.right() <= b.x
+                .Right => assert b.right() <= a.x
+                .Top => assert a.bottom() <= b.y
+                .Bottom => assert b.bottom() <= a.y
+            }
+        }
+    }
+}
+
+test "drag preview rejects invalid sources and self before an empty monitor drop" {
+    let s = two_panes()
+    let _ = s.on_monitors_changed([monitor(1, 0, 96), monitor(2, 1600, 144)])
+    let info = s.windows[1].info.clone()
+    let r = placement_rect(s.plan(), 2)
+    assert s.drag_preview(2, r.center_x(), r.center_y()).is_none()
+    assert placement_rect(s.on_window_moved_sized_at(info, r.center_x(), r.center_y()), 2) == r
+    assert s.drag_preview(999, 2000, 400).is_none()
+    let _ = s.dispatch_action(.ToggleFloating)
+    assert s.drag_preview(2, 2000, 400).is_none()
+    let _ = s.dispatch_action(.ToggleFloating)
+    let _ = s.on_window_minimized(2)
+    assert s.drag_preview(2, 2000, 400).is_none()
+    let _ = s.on_window_restored(info)
+    let .Some(preview) = s.drag_preview(2, 2000, 400) else { assert false; return }
+    assert preview.target_window == 0 && preview.zone == .Center
+    let after = s.on_window_moved_sized_at(info, 2000, 400)
+    assert s.windows[1].ws == preview.workspace && preview.rect.x >= 1600
+    assert placement_rect(after, 2) == preview.rect
+}
+
+test "drag preview honors fullscreen placement on a local drop" {
+    let s = two_panes()
+    let r = placement_rect(s.plan(), 1)
+    let _ = s.dispatch_action(.ToggleFullscreen)
+    let info = s.windows[1].info.clone()
+    let .Some(preview) = s.drag_preview(2, r.center_x(), r.center_y()) else { assert false; return }
+    let after = s.on_window_moved_sized_at(info, r.center_x(), r.center_y())
+    assert preview.rect == placement_rect(after, 2)
+}

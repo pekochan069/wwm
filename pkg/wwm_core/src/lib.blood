@@ -1,5 +1,16 @@
 namespace wwm_core
 
+@derive(Copy, Eq, Show)
+pub enum DropZone { Center, Left, Right, Top, Bottom }
+
+@derive(Copy, Eq, Show)
+pub struct DropPreview {
+    pub workspace: u64
+    pub target_window: u64
+    pub zone: DropZone
+    pub rect: Rect
+}
+
 /// Screen-space rectangle in physical pixels.
 @derive(Copy, Eq, Show)
 pub struct Rect {

@@ -771,6 +771,74 @@ static void conceal(Record *r, unsigned method) {
 }
 static HWND overlay, message_window;
 static HWND dragging;
+static HWND drag_preview;
+static RECT preview_rect;
+static unsigned preview_rgb;
+static int preview_width;
+
+void wwm_win32_drag_preview_hide(void) {
+  if (drag_preview)
+    ShowWindow(drag_preview, SW_HIDE);
+}
+
+void wwm_win32_drag_preview_show(int x, int y, int w, int h, unsigned rgb,
+                                 int border_width) {
+  if (!drag_preview || w <= 0 || h <= 0) {
+    wwm_win32_drag_preview_hide();
+    return;
+  }
+  RECT rect = {x, y, x + w, y + h};
+  if (IsWindowVisible(drag_preview) && EqualRect(&rect, &preview_rect) &&
+      rgb == preview_rgb && border_width == preview_width)
+    return;
+
+  BITMAPINFO bi = {0};
+  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth = w;
+  bi.bmiHeader.biHeight = -h;
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  DWORD *pixels = NULL;
+  HDC dc = CreateCompatibleDC(NULL);
+  HBITMAP bitmap =
+      CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
+  BOOL ok = FALSE;
+  if (dc && bitmap) {
+    // UpdateLayeredWindow expects premultiplied BGRA. Keep the frame opaque.
+    DWORD frame = 0xff000000u | rgb;
+    DWORD fill = (96u << 24);
+    for (int shift = 0; shift < 24; shift += 8)
+      fill |= (((rgb >> shift) & 255) * 96 / 255) << shift;
+    int edge = max(1, border_width);
+    for (int row = 0; row < h; ++row) {
+      DWORD *line = pixels + (size_t)row * w;
+      BOOL horizontal_edge = row < edge || row >= h - edge;
+      for (int col = 0; col < w; ++col)
+        line[col] = (horizontal_edge || col < edge || col >= w - edge)
+                        ? frame
+                        : fill;
+    }
+    HGDIOBJ old = SelectObject(dc, bitmap);
+    POINT dst = {x, y}, src = {0, 0};
+    SIZE size = {w, h};
+    BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    ok = UpdateLayeredWindow(drag_preview, NULL, &dst, &size, dc, &src, 0,
+                             &blend, ULW_ALPHA);
+    SelectObject(dc, old);
+  }
+  if (bitmap)
+    DeleteObject(bitmap);
+  if (dc)
+    DeleteDC(dc);
+  if (!ok) {
+    wwm_win32_drag_preview_hide();
+    return;
+  }
+  preview_rect = rect;
+  preview_rgb = rgb;
+  preview_width = border_width;
+  ShowWindow(drag_preview, SW_SHOWNOACTIVATE);
+}
 typedef struct {
   int outer_left, outer_top, outer_right, outer_bottom;
   int inner_left, inner_top, inner_right, inner_bottom;
@@ -1017,6 +1085,14 @@ Id wwm_win32_foreground(void) { return (Id)GetForegroundWindow(); }
 typedef struct {
   int x, y;
 } FocusPoint;
+
+int wwm_win32_cursor_pos(FocusPoint *out) {
+  POINT p;
+  if (!out || !GetCursorPos(&p))
+    return 0;
+  *out = (FocusPoint){p.x, p.y};
+  return 1;
+}
 
 int wwm_win32_focus_point(int l, int t, int r, int b, int fl, int ft, int fr,
                           int fb, unsigned has_frame, FocusPoint *out) {
@@ -2210,6 +2286,10 @@ void wwm_win32_shutdown(void) {
     flush_records();
     daemon_started = FALSE;
   }
+  if (drag_preview) {
+    DestroyWindow(drag_preview);
+    drag_preview = NULL;
+  }
   if (overlay) {
     DestroyWindow(overlay);
     overlay = NULL;
@@ -2260,6 +2340,13 @@ int wwm_win32_start(void) {
       WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
       wc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, NULL, NULL, inst, NULL);
   SetLayeredWindowAttributes(overlay, 0, 255, LWA_ALPHA);
+  wc.lpfnWndProc = DefWindowProcW;
+  wc.lpszClassName = L"WwmDragPreview";
+  RegisterClassW(&wc);
+  drag_preview = CreateWindowExW(
+      WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
+          WS_EX_TOPMOST,
+      wc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, NULL, NULL, inst, NULL);
   wc.lpfnWndProc = help_proc;
   wc.lpszClassName = L"WwmHelpOverlay";
   wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
@@ -2268,7 +2355,7 @@ int wwm_win32_start(void) {
                                 wc.lpszClassName, L"wwm Shortcuts", WS_POPUP,
                                 0, 0, 0, 0, NULL, NULL, inst, NULL);
   stopped = CreateEventW(NULL, TRUE, FALSE, NULL);
-  if (!overlay || !help_window || !message_window || !stopped ||
+  if (!overlay || !drag_preview || !help_window || !message_window || !stopped ||
       (GetConsoleWindow() && !SetConsoleCtrlHandler(control, TRUE)))
     goto failed;
   DWORD ranges[][2] = {{EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND},

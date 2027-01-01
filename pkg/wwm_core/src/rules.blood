@@ -169,6 +169,7 @@ priv fn is_system_ignored_class(cls: str) -> bool {
         || cls == "WwmStatusBar"
         || cls == "WwmBorderOverlay"
         || cls == "WwmHelpOverlay"
+        || cls == "WwmDragPreview"
         || cls == "WwmMessageWindow"
         || cls == "PseudoConsoleWindow"
         || cls == "tooltips_class32"

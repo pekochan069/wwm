@@ -130,6 +130,12 @@ To run the bar separately, disable automatic startup and connect to the running 
 .\wwmbar.exe --port 6123 --config .\wwm.toml --foreground
 ```
 
+## Drag placement
+
+Drag a tiled window over another tile to preview its final position. Release over the center to swap windows. In the tree layout, release in the outer 20% of a tile to split it along the nearest edge. Drag to an empty monitor to fill its available workspace.
+
+Press Escape during the drag to cancel and hide the preview.
+
 ## Animations
 
 The defaults in `wwm.example.toml` animate moves and drag returns, newly opened windows and same-monitor workspace switches. Focus changes snap the border immediately unless `border_glide = true` is set. Initial placement skips the opening effect. Set `enabled = false` to disable all effects or turn off individual effects below.

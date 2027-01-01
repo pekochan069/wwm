@@ -231,3 +231,37 @@ pub fn find_neighbor(tiles: Vec<Tile>, id: u64, d: Direction) -> Option<u64> {
     }
     best
 }
+
+pub fn classify_drop_zone(tile: Rect, px: i32, py: i32, allow_split: bool) -> DropZone {
+    if !allow_split || !tile.is_valid() { return .Center }
+    let x = px.to_i64() - tile.x.to_i64()
+    let y = py.to_i64() - tile.y.to_i64()
+    let w = tile.w.to_i64()
+    let h = tile.h.to_i64()
+    let dx = std.num.min(x, w - x)
+    let dy = std.num.min(y, h - y)
+    if dx * 5 >= w && dy * 5 >= h { return .Center }
+    // Compare normalized distances without rounding near corners.
+    if dx * h <= dy * w {
+        if x < w - x { .Left } else { .Right }
+    } else if y < h - y { .Top } else { .Bottom }
+}
+
+pub fn Tree.insert_at(mut t: Tree, id: u64, target: u64, zone: DropZone) {
+    if id == 0 || target == 0 || id == target || zone == .Center || t.index(target) == t.nodes.len() { return }
+    t.remove(id)
+    let i = t.index(target)
+    let old = t.nodes[i]
+    let branch = leaf(0)
+    branch.axis = if zone == .Left || zone == .Right { .Horizontal } else { .Vertical }
+    branch.a = t.nodes.len()
+    branch.b = branch.a + 1
+    t.nodes[i] = branch
+    if zone == .Left || zone == .Top {
+        t.nodes.push(leaf(id))
+        t.nodes.push(old)
+    } else {
+        t.nodes.push(old)
+        t.nodes.push(leaf(id))
+    }
+}

@@ -482,39 +482,88 @@ pub fn WmState.on_window_restored(mut s: WmState, info: WindowInfo) -> ApplyPlan
     s.plan()
 }
 
-pub fn WmState.on_window_moved_sized(mut s: WmState, info: WindowInfo) -> ApplyPlan {
-    let i = s.index(info.id)
-    if i == s.windows.len() || s.windows[i].info.is_minimized { return s.plan() }
-    if s.windows[i].info != info { s.revision += 1 }
-    s.windows[i].info = info.clone()
-    let x = info.rect.center_x()
-    let y = info.rect.center_y()
-    let src = s.windows[i].ws
-    let dest = src
+priv fn WmState.drop_workspace(s: WmState, src: u64, x: i32, y: i32) -> u64 {
     for m in 0..s.monitors.len() {
         if s.monitors[m].bounds.contains_point(x, y) {
-            if m != s.workspaces[src].monitor {
-                let other = s.active(m)
-                if other < s.workspaces.len() { dest = other }
-            }
+            let dest = s.active(m)
+            if dest < s.workspaces.len() { return dest }
             break
         }
     }
-    // Hit-test before insertion changes the destination's tile rectangles.
-    let target: u64 = 0
-    if s.windows[i].floating { s.windows[i].saved = info.rect }
-    else {
-        let tiles = s.tiles(dest)
-        for t in tiles {
-            if t.rect.contains_point(x, y) { target = t.id; break }
+    src
+}
+
+priv fn WmState.resolve_drop(mut s: WmState, id: u64, px: i32, py: i32) -> Option<(u64, u64, DropZone)> {
+    let i = s.index(id)
+    if i == s.windows.len() || s.monitors.is_empty() || s.windows[i].info.is_minimized || s.windows[i].floating { return .None }
+    let dest = s.drop_workspace(s.windows[i].ws, px, py)
+    let allow_split = s.workspaces[dest].layout == .Tree
+    for t in s.tiles(dest) {
+        if !t.rect.contains_point(px, py) { continue }
+        if t.id == id { return .None }
+        return .Some((dest, t.id, classify_drop_zone(t.rect, px, py, allow_split)))
+    }
+    if dest != s.windows[i].ws && s.workspaces[dest].tree.nodes.is_empty() {
+        return .Some((dest, 0, .Center))
+    }
+    .None
+}
+
+priv fn Tree.place_drop(mut tree: Tree, id: u64, target: u64, zone: DropZone, beside: u64, auto_axis: bool) {
+    if zone == .Center {
+        // Insert is a no-op for an existing leaf on a local swap.
+        tree.insert(id, beside, auto_axis)
+        if target != 0 { tree.swap(id, target) }
+    } else { tree.insert_at(id, target, zone) }
+}
+
+pub fn WmState.drag_preview(mut s: WmState, id: u64, px: i32, py: i32) -> Option<DropPreview> {
+    let .Some((dest, target, zone)) = s.resolve_drop(id, px, py) else { return .None }
+    let ws = s.workspaces[dest]
+    let mon = s.monitors[ws.monitor]
+    let tree = Tree { nodes: ws.tree.nodes.clone(), pending: ws.tree.pending }
+    tree.place_drop(id, target, zone, ws.focus(), s.config.auto_split_longest_side)
+    let tiles = tree.layout_with_padding(mon.work_area, mon.dpi, ws.layout, s.config, ws.master_ratio, s.effective_bar_padding())
+    for t in tiles {
+        if t.id == id {
+            let rect = if ws.fullscreen == id { mon.bounds } else { t.rect }
+            return .Some(DropPreview { workspace: dest, target_window: target, zone, rect })
         }
     }
-    if src != dest {
-        let follow = src == s.current && s.workspaces[src].focus() == info.id
-        s.transfer(info.id, dest)
-        if follow { s.select(dest) }
+    .None
+}
+
+pub fn WmState.on_window_moved_sized(mut s: WmState, info: WindowInfo) -> ApplyPlan {
+    s.on_window_moved_sized_at(info, info.rect.center_x(), info.rect.center_y())
+}
+
+pub fn WmState.on_window_moved_sized_at(mut s: WmState, info: WindowInfo, px: i32, py: i32) -> ApplyPlan {
+    let id = info.id
+    let i = s.index(id)
+    if i == s.windows.len() || s.windows[i].info.is_minimized { return s.plan() }
+    if s.windows[i].info != info { s.revision += 1 }
+    s.windows[i].info = info.clone()
+    let src = s.windows[i].ws
+    let follow = src == s.current && s.workspaces[src].focus() == id
+    if s.windows[i].floating {
+        s.windows[i].saved = info.rect
+        let dest = s.drop_workspace(src, info.rect.center_x(), info.rect.center_y())
+        if src != dest {
+            s.transfer(id, dest)
+            if follow { s.select(dest) }
+        }
+    } else if s.resolve_drop(id, px, py) is .Some((dest, target, zone)) {
+        let beside = s.workspaces[dest].focus()
+        s.workspaces[dest].tree.place_drop(id, target, zone, beside, s.config.auto_split_longest_side)
+        s.revision += 1
+        if src != dest {
+            s.workspaces[src].detach(id)
+            s.windows[i].ws = dest
+            s.workspaces[dest].history.push(id)
+            s.reset_transient_workspaces()
+            if follow { s.select(dest) }
+        }
     }
-    if target != 0 { s.workspaces[dest].tree.swap(info.id, target) }
     s.plan()
 }
 

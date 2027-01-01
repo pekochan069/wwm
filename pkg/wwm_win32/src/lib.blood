@@ -130,6 +130,9 @@ priv extern service Win32Ffi {
     fn windows(id: u64, mut out: [Raw]) -> i32 = "wwm_win32_windows"
     fn text(id: u64, field: u32, mut out: [u8]) -> i32 = "wwm_win32_text"
     fn apply(items: [Placement], method: u32, dwm: u32) = "wwm_win32_apply"
+    fn drag_preview_show(x: i32, y: i32, w: i32, h: i32, rgb: u32, width: i32) = "wwm_win32_drag_preview_show"
+    fn drag_preview_hide() = "wwm_win32_drag_preview_hide"
+    fn cursor_pos(@ptr mut out: [FocusPoint]) -> i32 = "wwm_win32_cursor_pos"
     fn hide_border() = "wwm_win32_hide_border"
     fn warp_cursor(id: u64) -> i32 = "wwm_win32_warp_cursor"
     fn focus(id: u64, warp: u32) -> i32 = "wwm_win32_focus"
@@ -214,6 +217,9 @@ pub service Win32 default Win32.Live {
     fn window(id: u64) -> Option<wwm_core.WindowInfo>
     fn apply(items: Vec<wwm_core.WindowPlacement>, hide: wwm_core.HideMethod, dwm: bool)
     fn border(target: Option<wwm_core.BorderTarget>)
+    fn drag_preview_show(rect: wwm_core.Rect, color: u32, width: i32)
+    fn drag_preview_hide()
+    fn cursor_pos() -> Option<(i32, i32)>
     fn warp_cursor(id: u64) -> bool
     fn focus(id: u64, warp: bool) -> bool
     fn restore_window(id: u64)
@@ -322,6 +328,18 @@ pub layer Win32.Live: Win32 needs { Win32Ffi } {
 
     fn border(target: Option<wwm_core.BorderTarget>) {
         draw_border(target, false)
+    }
+
+    fn drag_preview_show(rect: wwm_core.Rect, color: u32, width: i32) {
+        Win32Ffi.drag_preview_show(rect.x, rect.y, rect.w, rect.h, color, width)
+    }
+
+    fn drag_preview_hide() { Win32Ffi.drag_preview_hide() }
+
+    fn cursor_pos() -> Option<(i32, i32)> {
+        let buf: Vec<FocusPoint> = [FocusPoint { x: 0, y: 0 }]
+        if Win32Ffi.cursor_pos(mut buf.items.slice_mut(0, 1)) == 0 { return .None }
+        .Some((buf[0].x, buf[0].y))
     }
 
     fn warp_cursor(id: u64) -> bool {
